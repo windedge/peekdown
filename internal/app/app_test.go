@@ -1,4 +1,4 @@
-package main
+package app
 
 import (
 	"os"
@@ -163,22 +163,14 @@ func TestOpenSecondInstanceOpensMarkdown(t *testing.T) {
 	}
 }
 
-func TestThemeSource(t *testing.T) {
-	cases := map[string]mygo.ThemeSource{
-		"":      mygo.ThemeSystem,
-		"auto":  mygo.ThemeSystem,
-		"light": mygo.ThemeLight,
-		"dark":  mygo.ThemeDark,
-		"other": mygo.ThemeSystem,
-		// The dialog's spellings, and an old file's lowercase ones above:
-		// both map to the same appearance.
-		"Auto":  mygo.ThemeSystem,
-		"Light": mygo.ThemeLight,
-		"Dark":  mygo.ThemeDark,
+// The window's view builds without a window, as the native template does.
+func TestEmptyView(t *testing.T) {
+	a := newTestApp(t)
+	tt := ui.NewTester(a.view, 640, 400)
+	if !tt.HasText("Welcome to Peekdown") {
+		t.Fatalf("texts %q: want the welcome title", tt.Texts())
 	}
-	for in, want := range cases {
-		if got := shell.ThemeSource(in); got != want {
-			t.Errorf("ThemeSource(%q) = %q, want %q", in, got, want)
-		}
+	if !tt.HasText("Or drag and drop files \u2022 Ctrl+O to open") {
+		t.Fatalf("texts %q: want the drop hint", tt.Texts())
 	}
 }
