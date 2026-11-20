@@ -1,6 +1,6 @@
 //go:build windows
 
-package main
+package register
 
 import (
 	"fmt"
@@ -48,8 +48,8 @@ func notifyAssocChanged() {
 // defining it is gone, so the system asks again.
 const legacyProgID = "Peekdown.Markdown"
 
-// registerFileAssociations writes the same keys per extension the Rust
-// build's --register (registry.rs) writes, under HKCU so it needs no
+// Register writes the same keys per extension that the Rust build's
+// --register (registry.rs) writes, under HKCU so it needs no
 // elevation: the ProgID with its DefaultIcon and shell\open\command, the
 // extension's default value, and the Applications entry pointing at the
 // running executable. It also writes the extension's OpenWithProgids the
@@ -58,7 +58,7 @@ const legacyProgID = "Peekdown.Markdown"
 // The extension default and its ProgID are the double-click handler.
 // Windows only overrides them with a UserChoice naming an installed app;
 // the returned hint covers that case.
-func registerFileAssociations() (string, error) {
+func Register() (string, error) {
 	exe, err := os.Executable()
 	if err != nil {
 		return "", err

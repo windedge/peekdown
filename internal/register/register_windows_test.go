@@ -1,6 +1,6 @@
 //go:build windows
 
-package main
+package register
 
 import (
 	"os"
@@ -25,12 +25,12 @@ func mustString(t *testing.T, path, name string) string {
 	return v
 }
 
-// TestRegisterFileAssociations runs registerFileAssociations and reads
-// the keys back. It writes the real ProgID keys under HKCU, so the keys
+// TestRegister runs Register and reads the keys back. It writes the
+// real ProgID keys under HKCU, so the keys
 // are the registration itself: nothing cleans them up, or the .md
 // default value would outlive its ProgID tree and orphan a double-click.
-func TestRegisterFileAssociations(t *testing.T) {
-	note, err := registerFileAssociations()
+func TestRegister(t *testing.T) {
+	note, err := Register()
 	if err != nil {
 		t.Fatalf("register: %v", err)
 	}

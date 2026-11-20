@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/windedge/peekdown/internal/register"
 	"github.com/windedge/peekdown/internal/settings"
 	"github.com/windedge/peekdown/internal/shell"
 	"github.com/windedge/peekdown/locales"
@@ -204,7 +205,7 @@ func main() {
 	// must not reach the single-instance lock or the GUI.
 	for _, arg := range os.Args[1:] {
 		if arg == "--register" {
-			note, err := registerFileAssociations()
+			note, err := register.Register()
 			if err != nil {
 				fmt.Fprintln(os.Stderr, "peekdown: register:", err)
 				os.Exit(1)
