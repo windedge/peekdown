@@ -2,19 +2,18 @@ package shell
 
 import "github.com/egoist/mygo/ui"
 
-// paneGutter 是一条分栏缝隙在分隔线两侧各留的空隙: mygo 的 Split 把
-// 1px 常显分隔线画在 pane 边界上, 两侧 pane 各留这么多 padding, 缝隙
-// 就是 8 | 1 | 8, 分隔线落在正中。
+// paneGutter keeps mygo's always-on 1px Split divider centered in the gap:
+// each pane gives up the same space, making the gutter 8 | 1 | 8.
 const paneGutter = float32(8)
 
-// gripHotspotHalf 是悬停热区在线两侧各伸展的宽度, 拼出 9px 的热区,
-// 与 mygo 原生拖拽把手的大部分可达范围重合。
+// gripHotspotHalf gives the custom grip a 9px hit area, close to the reach
+// of mygo's native drag handle.
 const gripHotspotHalf = float32(4)
 
-// coverNativeDivider 在 x 处重画一列 1px 宽的窗口背景, 盖掉 mygo Split
-// 画在 pane 边界上的常显分隔线。root 是根背景列的分段与范围: 三段竖向
-// 渐变用它自己的 Y 和 H 分段, 一列宽的渐变在每个 y 上与整窗的取值相同;
-// 横向 tint 在固定 x 上只有 alpha 一个变量, 取该处的常量。
+// coverNativeDivider repaints the window background over mygo's always-on
+// Split divider. Reusing root's Y/H bands matters: a one-column gradient
+// samples the same vertical values as the full-window gradient, while the
+// horizontal tint has a constant alpha at a fixed x.
 func coverNativeDivider(p *ui.Painter, x float32, root ui.Rect, k AccentColors) {
 	h1, h2 := root.H*0.38, root.H*0.32
 	p.FillGradient(ui.Rect{X: x - 1, Y: root.Y, W: 3, H: h1 + 1},
@@ -26,12 +25,12 @@ func coverNativeDivider(p *ui.Painter, x float32, root ui.Rect, k AccentColors) 
 	coverTintColumn(p, x, root, k)
 }
 
-// coverTintColumn 涂横向 tint 在遮盖列上的取值: tint 是从窗口 35% 宽到
-// 右缘的横向渐变, 色相固定, 只有 alpha 沿 x 走, 所以一列内是一个常数
-// alpha 的纯色, 与 paintAccentBackground 里 tint 的 Start/End 对应。
-// 遮盖带 coverNativeDivider 画的是 x-1..x+1 三列, tint 要逐列还原:
-// 只涂中间列会把两侧列留在无 tint 的浅渐变上, 在 tint 有色区 (右缝隙)
-// 露出两条过亮的竖线。
+// coverTintColumn restores the horizontal window tint over the masked
+// strip. Its hue is fixed and only alpha varies with x, so each column gets
+// a flat color matching paintAccentBackground's tint Start/End. All three
+// columns (x-1..x+1) need this: tinting only the middle one leaves the outer
+// columns on the untinted gradient, showing two too-bright lines in the
+// tinted right gutter.
 func coverTintColumn(p *ui.Painter, x float32, root ui.Rect, k AccentColors) {
 	if k.BgTint.A == 0 {
 		return
@@ -50,10 +49,11 @@ func coverTintColumn(p *ui.Painter, x float32, root ui.Rect, k AccentColors) {
 	}
 }
 
-// paneGrip 挂在 Split 自己的 DrawOver 上: 子 pane (连同原生分隔线) 画完
-// 后, 先用一列渐变盖掉贴边的常显线, 悬停时再在缝隙正中画 1px 强调线。
-// side 0 是左栏 (文件 pane 右边界), side 1 是右大纲 (RTL split, 第一 pane
-// 左边界在 split 右缘往左一个 pane 宽处)。
+// paneGrip hooks into Split's DrawOver, after the panes and their native
+// divider are painted, so it can mask the divider and then draw the 1px
+// hover accent in the middle of the gutter. Side 0 is the files pane's
+// right edge; side 1 is the outline's left edge in the RTL split, one pane
+// width in from the split's right edge.
 func (s *Shell) paneGrip(c *ui.Context, p *ui.Painter, r ui.Rect, side int, filesW, outlineW float32) {
 	k := s.accentColors(c)
 	var x float32
@@ -80,11 +80,12 @@ func (s *Shell) paneGrip(c *ui.Context, p *ui.Painter, r ui.Rect, side int, file
 	}
 }
 
-// paneGripHotspots 放两条不可见的绝对定位热区盖住缝隙: Hovered 让悬停
-// 变化触发重建, 重建里读到的悬停状态存进 gripHover 供 paneGrips 画悬停
-// 线。热区盖住了 mygo 的拖拽把手 (hitChain 不穿透), 所以拖拽也由热区自
-// 持: 左线拖动宽窄同向, 右线在大纲上反向 (RTL split), 宽度都走现有
-// Set*Width 与防抖保存路径。返回这一帧是否有拖动。
+// paneGripHotspots covers both gutters with invisible absolute hotspots.
+// Hovered forces a rebuild, which passes the hover state to paneGrips via
+// gripHover. The hotspots also shadow mygo's native grips (the hit chain
+// does not fall through), so they handle dragging themselves: both widths
+// go through Set*Width and the debounced save path, with the outline
+// inverted for the RTL split. Reports whether a drag happened this frame.
 func (s *Shell) paneGripHotspots(c *ui.Context, areaW, filesW, outlineW float32, filesMoving, outlineMoving bool) bool {
 	s.gripHover[0], s.gripHover[1] = false, false
 	moved := false
@@ -106,7 +107,7 @@ func (s *Shell) paneGripHotspots(c *ui.Context, areaW, filesW, outlineW float32,
 			Width(2*gripHotspotHalf + 1).Top(0).Bottom(0).Cursor(ui.CursorResizeEW)
 		s.gripHover[1] = e.Hovered()
 		if dx, _, ok := e.Dragged(); ok && dx != 0 {
-			// RTL split: 手柄左移 (dx<0) 加宽大纲。
+			// RTL split: dragging left (dx < 0) widens the outline.
 			s.SetOutlineWidth(s.Outline.Width - dx)
 			s.Outline.slide.snap(s.Outline.Width)
 			s.gripHover[1] = true
