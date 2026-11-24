@@ -28,7 +28,7 @@ The Go rewrite on mygo's native UI. The reading features of the Rust implementat
 - Links follow the Rust reader: http, https and mailto open in the system browser, anchors and outline entries scroll to their heading while the outline tracks the reader, and unsafe schemes such as javascript: do nothing (ed1ee06)
 - Every code block has a copy button that keeps source newlines and indentation intact and confirms with Copied for two seconds, while long lines scroll sideways above the bottom bar instead of wrapping (1c715a9)
 - Tables draw a full grid with a tinted header and per-column alignment from the delimiter row, and oversized tables split into 64-row slices that repeat the header so thousand-row tables stay scrollable (1c715a9)
-- Typography settings apply to body and code fonts and scale headings, tables, code and diagrams with the text, inline code draws as a tinted chip, and search floats over the document instead of pushing it down (1c715a9)
+- Typography settings apply to body and code fonts and scale headings, tables, code and diagrams with the text, inline code draws on the same background as fenced code blocks, and search floats over the document instead of pushing it down (1c715a9)
 - Ten mojian accent palettes drive the window gradient, controls and code highlights through 20 color tokens, with a picker in the title bar (ae7099f, 7958ed1)
 - A right-side outline panel follows the reading position and opens and closes with an animation (3409c4a, bcd60ca)
 - Copying a selection preserves its original Markdown source syntax (4ff4e89)
@@ -52,6 +52,7 @@ The Go rewrite on mygo's native UI. The reading features of the Rust implementat
 - Table column widths are cached across frames (e86a23b)
 - mygo is upgraded to v0.9.1 (a8e4848)
 - File tree expansion is kept for the session instead of being saved in settings.json, so the tree starts collapsed after a restart.
+- Inline code chips use the fenced code block background in both light and dark themes, so both read as the same kind of content.
 
 ### 🐛 Fix
 

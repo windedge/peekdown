@@ -1225,10 +1225,6 @@ const (
 	inlineCodeScale   = 0.95
 	inlineCodePadding = float32(3)
 	inlineCodeRadius  = float32(3)
-	// inlineCodeTint is how far the accent tints the inline code's chip
-	// off the page: the Rust version's accent highlight, kept readable on
-	// the light and the dark page alike.
-	inlineCodeTint = 0.12
 	// quoteBarTint is how far the accent tints the quote's bar off the
 	// border's gray: the Rust version's secondary_active, low in
 	// saturation.
@@ -1257,7 +1253,7 @@ const (
 //	body text   theme.Text            (Rust foreground)
 //	muted text  theme.TextMuted       (Rust muted_foreground)
 //	panels      theme.Surface         (Rust muted: code blocks, table heads)
-//	inline code accent tinted into the page (Rust accent)
+//	inline code the code block's panel (Rust accent)
 //	quote bar   accent faded into the border (Rust secondary_active)
 //	links       theme.Accent         (Rust link)
 //	grid, rules theme.Border         (Rust border)
@@ -1292,13 +1288,12 @@ func (st *State) tokens(c *ui.Context) docTokens {
 	if body <= 0 {
 		body = defaultBodySize
 	}
+	panel := codePanelBackground(t)
 	return docTokens{
-		text:  t.Text,
-		muted: t.TextMuted,
-		// The document sits on a card now: a pure Surface panel would
-		// disappear into its white face, so it steps toward the hover tint.
-		panel:    t.Surface.Mix(t.SurfaceHover, 0.45),
-		inline:   t.Background.Mix(t.Accent, inlineCodeTint),
+		text:     t.Text,
+		muted:    t.TextMuted,
+		panel:    panel,
+		inline:   panel,
 		quote:    t.Border.Mix(t.Accent, quoteBarTint),
 		link:     t.Accent,
 		border:   t.Border,
@@ -1320,7 +1315,7 @@ func (st *State) bodySize() float32 {
 }
 
 // inlineCode dresses a span as inline code: a monospaced run in a rounded
-// chip, the Rust version's highlight on the accent.
+// chip on the code block's panel fill, with no border beyond the chip's own.
 func (tk docTokens) inlineCode(sp ui.Span) ui.Span {
 	sp.Font = tk.monoFamily()
 	sp.Size *= inlineCodeScale
@@ -1328,6 +1323,14 @@ func (tk docTokens) inlineCode(sp ui.Span) ui.Span {
 	sp.Radius = inlineCodeRadius
 	sp.PaddingX = inlineCodePadding
 	return sp
+}
+
+// codePanelBackground is the fill of the surface box behind source-like
+// blocks. Inline code uses it too: both are code, so their ground matches.
+func codePanelBackground(t *ui.Theme) ui.Color {
+	// The document sits on a card now: a pure Surface panel would disappear
+	// into its white face, so it steps toward the hover tint.
+	return t.Surface.Mix(t.SurfaceHover, 0.45)
 }
 
 // monoFamily is the family the mono text draws with: the setting's, or

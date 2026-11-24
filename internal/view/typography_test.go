@@ -217,8 +217,8 @@ func TestHeadingGapIsTheBlockGap(t *testing.T) {
 }
 
 // TestInlineCodeSpanHasChip checks the span itself: code within text is a
-// monospaced run on a rounded background with side padding, the Rust
-// version's accent highlight, where it used to be only a muted color.
+// monospaced run on a rounded background with side padding, painted with
+// the code block's panel, where it used to be only a muted color.
 func TestInlineCodeSpanHasChip(t *testing.T) {
 	m := doc.New("a `code` and `more` here\n")
 	b := m.Blocks()[0]
@@ -228,14 +228,14 @@ func TestInlineCodeSpanHasChip(t *testing.T) {
 		got = (&State{}).spans(c, m, b.Index, style{})
 	}, 640, 400)
 	theme := ui.LightTheme()
-	want := theme.Background.Mix(theme.Accent, inlineCodeTint)
+	want := codePanelBackground(theme)
 	found := 0
 	for _, sp := range got {
 		switch sp.Text {
 		case "code", "more":
 			found++
 			if sp.Background != want {
-				t.Fatalf("code span %q background %v, want the accent tint %v", sp.Text, sp.Background, want)
+				t.Fatalf("code span %q background %v, want the code block panel %v", sp.Text, sp.Background, want)
 			}
 			if sp.Radius <= 0 || sp.PaddingX <= 0 {
 				t.Fatalf("code span %q: radius %v, padding %v, want both", sp.Text, sp.Radius, sp.PaddingX)
@@ -254,25 +254,23 @@ func TestInlineCodeSpanHasChip(t *testing.T) {
 }
 
 // TestInlineCodePaintsBackground checks the chip reaches the page: the
-// tint covers pixels that plain text leaves the page's background.
+// panel fill covers pixels that plain text leaves the page's background.
 func TestInlineCodePaintsBackground(t *testing.T) {
-	theme := ui.LightTheme()
-	want := theme.Background.Mix(theme.Accent, inlineCodeTint)
+	want := codePanelBackground(ui.LightTheme())
 	_, plain, _ := frame(t, "a code span here\n", 640, 400)
 	if n := countColor(plain.Image(), want); n != 0 {
-		t.Fatalf("%d tinted pixels without inline code", n)
+		t.Fatalf("%d panel pixels without inline code", n)
 	}
 	_, coded, _ := frame(t, "a `code` span here\n", 640, 400)
 	if n := countColor(coded.Image(), want); n < 20 {
-		t.Fatalf("%d tinted pixels for the chip, want the background painted", n)
+		t.Fatalf("%d panel pixels for the chip, want the background painted", n)
 	}
 }
 
 // TestInlineCodeChipWidensTheLine checks the chip's side padding takes
 // room around the glyphs: the painted chip is wider than its text.
 func TestInlineCodeChipWidensTheLine(t *testing.T) {
-	theme := ui.LightTheme()
-	want := theme.Background.Mix(theme.Accent, inlineCodeTint)
+	want := codePanelBackground(ui.LightTheme())
 	_, tt, _ := frame(t, "a `code` here\n", 640, 400)
 	left, right, ok := colorBounds(tt.Image(), want)
 	if !ok {
@@ -561,19 +559,35 @@ func TestHeadingWeightFollowsTheLadder(t *testing.T) {
 	}
 }
 
-// TestInlineCodeChipReadableInBothThemes checks the chip stands off the
-// page in either appearance: a tint that faded into the background would
-// leave the code as bare text again.
+// TestInlineCodeChipReadableInBothThemes pins the chip to the code block's
+// panel in both appearances, with enough channel distance from the page to
+// stay visible.
 func TestInlineCodeChipReadableInBothThemes(t *testing.T) {
-	for _, theme := range []*ui.Theme{ui.LightTheme(), ui.DarkTheme()} {
-		chip := theme.Background.Mix(theme.Accent, inlineCodeTint)
-		diff := absDiff(chip.R, theme.Background.R) + absDiff(chip.G, theme.Background.G) +
-			absDiff(chip.B, theme.Background.B)
-		if diff < 12 {
-			t.Fatalf("chip %v is %d off the page %v (dark %v): too faint", chip, diff, theme.Background, theme.Dark)
+	for _, tc := range []struct {
+		name  string
+		dark  bool
+		theme *ui.Theme
+	}{
+		{"light", false, ui.LightTheme()},
+		{"dark", true, ui.DarkTheme()},
+	} {
+		var chip, panel ui.Color
+		tt := ui.NewTester(func(c *ui.Context) {
+			tk := (&State{}).tokens(c)
+			chip, panel = tk.inline, tk.panel
+		}, 640, 400)
+		tt.SetDark(tc.dark)
+		tt.Frame()
+		if chip != panel {
+			t.Fatalf("%s: chip %v differs from the code block panel %v", tc.name, chip, panel)
 		}
-		if chip == theme.Background || chip == theme.Text {
-			t.Fatalf("chip %v against the page %v (dark %v)", chip, theme.Background, theme.Dark)
+		diff := absDiff(panel.R, tc.theme.Background.R) + absDiff(panel.G, tc.theme.Background.G) +
+			absDiff(panel.B, tc.theme.Background.B)
+		if diff < 5 {
+			t.Fatalf("%s: panel %v is %d off the page %v: too faint", tc.name, panel, diff, tc.theme.Background)
+		}
+		if panel == tc.theme.Background || panel == tc.theme.Text {
+			t.Fatalf("%s: panel %v against the page %v", tc.name, panel, tc.theme.Background)
 		}
 	}
 }
