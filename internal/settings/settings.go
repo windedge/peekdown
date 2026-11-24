@@ -65,7 +65,6 @@ type Settings struct {
 	ExplorerRootMode   string   `json:"explorer_root_mode"` // project_root (default) or current_dir
 	ExplorerSortMode   string   `json:"explorer_sort_mode"` // name_asc, name_desc, time_desc or time_asc
 	ProjectRootMarkers []string `json:"project_root_markers"`
-	ExpandedDirs       []string `json:"expanded_dirs"`
 	AutoRefresh        bool     `json:"auto_refresh"`
 	SidebarWidth       float64  `json:"sidebar_width"`
 	SidebarVisible     bool     `json:"sidebar_visible"`

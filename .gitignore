@@ -5,5 +5,7 @@ dist/
 .mygo/
 /peekdown
 click.log
+/frame.log
+/zz_frame.log
 tmp_shot/
 docs/design/link-hit.md

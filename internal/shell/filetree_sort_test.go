@@ -187,7 +187,7 @@ func TestFileTreeSortMenuScreenshot(t *testing.T) {
 	saved.ExplorerRootMode = "project_root"
 	saved.ProjectRootMarkers = []string{"go.mod"}
 	saved.ExplorerSortMode = "name_asc"
-	saved.ExpandedDirs = nil
+	s.tree.expanded = nil
 	s.Saved = saved
 	if err := s.OpenFile(filepath.Join(proj, "root.md")); err != nil {
 		t.Fatal(err)

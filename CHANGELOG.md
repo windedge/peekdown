@@ -5,44 +5,77 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## [0.3.0] - Unreleased
+## Release Notes - 0.3.0 (2026-11-20)
 
 The Go rewrite on mygo's native UI. The reading features of the Rust implementation are being ported; see the [rewrite map](https://github.com/windedge/peekdown/issues/1).
 
-### Added
+### ✨ New Feature
 
-- Go module scaffolded on mygo `977ea57e`, pinned in `go.mod` with the CLI as a tool.
-- Native window and a view tested without a window through mygo's headless tester.
-- App metadata for `Peekdown`: identifier `com.windedge.peekdown`, version `0.3.0`, and the `.md` / `.markdown` file associations.
-- In-document search (`Ctrl+F`): plain text and regular expressions, a case toggle, a hit counter, `Enter` / `F3` and `Shift+Enter` / `Shift+F3` navigation, `Esc` to close, and the first 10000 matches at most.
-- Drag & drop: dropping Markdown files on the window opens them as tabs, other files are skipped.
-- Image loading: relative images resolve against the document's directory and draw once loaded, the description showing until then.
-- The layout setting applies: centered caps the reading column at 900 DIPs, full width follows the window; the saved sidebar tab is restored at startup.
-- CI on Windows, macOS and Linux, and a release workflow that attaches the Windows archive, installer, and macOS app and disk image to a `v*` tag.
-- Scoop manifest template and release notes.
-- Mermaid diagram rendering: flowchart, sequence, pie and other diagram types, light/dark theme following the app, 2x rendering for high-DPI displays, an LRU render cache shared across tabs, and a fallback to the source block with a red error line on syntax errors. CJK labels render with system fonts (Microsoft YaHei on Windows); the rasterizer is owned locally (vendored from go-mermaid, MIT).
-- Embedded HTML blocks rendered semantically instead of as raw source: block-level tables, images, rules, preformatted code, headings and paragraphs, containers expanded in place, inline styles (bold, italic, underline, strikethrough, code, safe links) mapped to the reader's spans, and a whitelist that prunes script, style, iframe, form and friends; unknown tags degrade to their text.
-- Auto refresh (default on): the reader watches every open file through mygo's file watcher and reloads a document in place when another app writes it, keeping the reading position and dropping the search; the `auto_refresh` setting's switch and the settings dialog's Save start and stop the watching.
-- Edit menu with Copy (`Ctrl+C`) and Select All (`Ctrl+A`) over the document's own selection model: Copy writes the selected text to the clipboard, Select All selects the whole document.
-- The Explorer settings apply: the file pane starts at the document's directory or, with `Explorer Root = Project Root`, at the nearest directory above it holding a project root marker, and sorts entries by name or modification time, ascending or descending, directories first, as `Explorer Sort` says.
-- Math syntax (`$$...$$`, `\(...\)`, `\[...\]`) shown as plain text like the Rust version: documents parse without the math extensions, so the literal characters stay in the runs, searchable and selectable, and unmapped block kinds fall back to their source lines instead of a blank row. LaTeX typesetting is not in v0.3.0.
-- The Rust version's remaining shortcuts: `Ctrl+Home` / `Ctrl+End` scroll to the top and the bottom, `F5` and `Ctrl+R` reread the open file even with auto refresh off, `Ctrl+F4` closes the tab besides `Ctrl+W`, `Ctrl+B` toggles the outline and `Ctrl+Shift+E` the files sidebar. Every one is also a menu item, so the key shows beside it.
-- Zoom scales the document's text, not the window: `Ctrl+=`, `Ctrl++` and `Ctrl+-` step the text zoom by 5 percent between 50 and 300, `Ctrl+0` (Reset Zoom) returns to 100, and the status bar reads the current percentage. The settings' `font_size` and `mono_font_size` are the 100 percent base, so headings, tables, code and diagrams grow with the text, while the chrome keeps its size. The zoom lives in the session only and never touches `settings.json`.
-- The document area's context menu: Copy (greyed out with no selection), Select All, Find, Refresh, Reveal in Sidebar, Open in File Manager and Copy Path, all acting on the open document wherever the click landed; the tab strip's menu gains Open in File Manager, which reveals the file through mygo's system shell (`explorer.exe /select,` on Windows, Finder's reveal on macOS, the file manager's `ShowItems` on Linux).
-- The Files sidebar is a real tree: folders expand and collapse in place, a directory's listing is read once and cached, the expanded set persists in `settings.json`, and the pane honours `Explorer Root` (document directory or project root), `Explorer Sort` (name or time, either direction, directories first) and the project root markers. Compiled classes: only Markdown files and their folders are listed, dotfiles skipped.
-- Links work as in the Rust reader: `http`, `https` and `mailto` destinations open in the system browser, `#anchor` links and the outline's entries scroll the matching heading into view (the outline follows the reader's scroll position), and unsafe schemes such as `javascript:` open nothing. The outline's entries are clickable and their hover and current-heading highlight track the document.
-- Every code block carries a copy button in its panel's top-right corner: it copies the block's source, newlines and indentation intact, and shows a check with `Copied` for two seconds. Lines longer than the reading column scroll sideways inside the panel instead of wrapping, so the code keeps its shape; the horizontal bar hugs the panel's bottom edge and the last line stays above it.
-- Tables render as a grid: rules between every row and column, a tinted header band, and each column laid out at its own measured width and aligned as the delimiter row says (`:---`, `:---:` and `---:`). An oversized table is split into consecutive slices of 64 rows, each repeating the header, so a table of a thousand rows stays scrollable instead of stalling the frame.
-- Typography follows the settings: `font_family` and `mono_font_family` apply to the body and the code, `font_size` and `mono_font_size` set the scale every heading, table, code block and diagram rides, and inline code draws as a tinted monospaced chip. The search bar is now a floating panel over the document's top-right corner instead of a row that pushed the text down on every open.
-- Opening a file that is already in a tab focuses that tab instead of adding a second copy (Windows folds the path's case, macOS and Linux compare it exactly); closing tabs drives the closed documents' memory back to the OS, a big document's heap freed in one scavenger run per batch rather than one per tab.
+- In-document search supports plain text and regex, a case toggle, a hit counter, Enter/F3 and Shift+Enter/Shift+F3 navigation, Esc to close, and at most 10000 matches (e6e07aa)
+- Dropping Markdown files on the window opens them as tabs while other file types are skipped (7275a28)
+- Relative images resolve against the document's directory and draw once loaded, with the description shown until then (4876258)
+- The layout setting caps the reading column at 900 DIPs in centered mode or follows the window in full-width mode, and the saved sidebar tab is restored at startup (1c715a9)
+- Mermaid diagrams cover flowcharts, sequence, pie and other types with light and dark themes that follow the app, 2x high-DPI rendering, an LRU cache shared across tabs, CJK system fonts, and a source fallback with a red error line on syntax errors (6a0e9c8)
+- Embedded HTML blocks render as semantic tables, images, rules, code, headings and paragraphs with safe inline styles, a whitelist that strips scripts and forms, and a text fallback for unknown tags (5423cf4)
+- Auto refresh watches every open file and reloads in place when another app writes it, keeping the reading position, dropping search hits, and letting the settings switch and Save control the watcher (5df29d2)
+- The Edit menu copies the selected text to the clipboard or selects the whole document through the reader's own selection model (5df29d2)
+- Explorer settings choose whether the file pane starts at the document's directory or the nearest project root and how entries sort by name or time in either direction with directories first (5df29d2)
+- Math syntax stays literal, so $$...$$, \(...\) and \[...\] remain searchable and selectable text as in the Rust reader, and unmapped blocks fall back to their source lines (95ef5a3)
+- The Rust reader's remaining shortcuts are all available as menu items and keys, including Ctrl+Home/End, F5 and Ctrl+R refresh, Ctrl+F4 tab close, Ctrl+B outline and Ctrl+Shift+E files sidebar (ed1ee06)
+- Text zoom scales only the document, stepping by 5 percent between 50 and 300 with Ctrl+=, Ctrl++ and Ctrl+-, resetting with Ctrl+0, and reporting the level in the status bar without touching settings.json (ed1ee06)
+- The document area's context menu offers Copy, Select All, Find, Refresh, Reveal in Sidebar, Open in File Manager and Copy Path wherever the click landed, and the tab menu also opens the file in the system file manager on Windows, macOS and Linux (ed1ee06)
+- The Files sidebar is a real tree with in-place expand and collapse, cached directory listings, an expanded set kept for the session, Markdown-only entries, and support for Explorer Root, Explorer Sort and project root markers (ed1ee06)
+- Links follow the Rust reader: http, https and mailto open in the system browser, anchors and outline entries scroll to their heading while the outline tracks the reader, and unsafe schemes such as javascript: do nothing (ed1ee06)
+- Every code block has a copy button that keeps source newlines and indentation intact and confirms with Copied for two seconds, while long lines scroll sideways above the bottom bar instead of wrapping (1c715a9)
+- Tables draw a full grid with a tinted header and per-column alignment from the delimiter row, and oversized tables split into 64-row slices that repeat the header so thousand-row tables stay scrollable (1c715a9)
+- Typography settings apply to body and code fonts and scale headings, tables, code and diagrams with the text, inline code draws as a tinted chip, and search floats over the document instead of pushing it down (1c715a9)
+- Ten mojian accent palettes drive the window gradient, controls and code highlights through 20 color tokens, with a picker in the title bar (ae7099f, 7958ed1)
+- A right-side outline panel follows the reading position and opens and closes with an animation (3409c4a, bcd60ca)
+- Copying a selection preserves its original Markdown source syntax (4ff4e89)
+- Wheel flicks coast with inertia scrolling (42612ef)
+- The file tree gains a sort menu and tabs show file badges (944ca61, adb354f)
+- English and Simplified Chinese interface catalogs ship with mygo i18n wiring (63d93e3)
+- An FPS readout can be toggled to check rendering speed (37a013b)
+- A --register flag installs the Windows file association from a portable copy (5fa72da)
+- Reading progress, jump buttons and a remembered sidebar width make long documents easier to navigate (30ad3a2)
+- Settings expose scroll speed and inertia, project root markers and interface language (4d88986)
 
-### Fixed
+### 🔧 Improvement
 
-- A wrapped list item's bullet or number stayed beside the item's middle lines instead of its first line.
-- A split table's repeated header cells mapped to the last slice's run, so a search or selection that started in the header highlighted the wrong runes; the header cell now resolves to no run rather than another slice's.
-- The overlay scrollbar covered the document's last characters: the rows keep clearance on the right, and the bar hugs the window's edge instead of floating inside the column.
-- Long code lines were cut off at the panel's edge; they now scroll sideways inside the block's panel.
-- A table's cells always read left and the grid drew no rules between its columns; each column now follows the delimiter row's alignment and the rows and columns carry grid lines.
+- The native window and a headless tester make it possible to test the view without opening a window (faa7b2c)
+- App metadata sets the identifier com.windedge.peekdown, version 0.3.0, and the .md and .markdown file associations (bdb3dfc)
+- CI runs on Windows, macOS and Linux, and the release workflow attaches the Windows archive and installer plus the macOS app and disk image to v* tags (28ec7d0)
+- Reopening a file already in a tab focuses that tab instead of duplicating it, and closing tabs returns a large document's memory to the OS in one scavenger run per batch (f7ebe88)
+- Mermaid diagrams wider than the reading column show a danger panel and scroll sideways (c2997e4)
+- Settings and the title bar use two-pane navigation with an embedded theme grid, a single close button and reordered controls (7e696e2, 94ec8a6, 4a89d74)
+- Heading weights follow the Rust typography ladder (accf949)
+- Table column widths are cached across frames (e86a23b)
+- mygo is upgraded to v0.9.1 (a8e4848)
+- File tree expansion is kept for the session instead of being saved in settings.json, so the tree starts collapsed after a restart.
+
+### 🐛 Fix
+
+- A wrapped list item's bullet or number stays beside its first line instead of its middle lines (7275a28)
+- Repeated headers in split tables no longer map to another slice's run, so search and selection highlight the right characters (63fbbd0)
+- Rows keep clearance on the right and the scrollbar hugs the window edge, so the overlay bar no longer covers the document's last characters (002c30e)
+- Long code lines stay inside their panel's horizontal scroll instead of being cut off at the edge (1c715a9)
+- Table cells follow the delimiter row's alignment and rows and columns draw grid lines instead of always reading left with no rules (834220b)
+- Links are hit-tested with the renderer's recorded rectangles and show a hand cursor and hover tooltip (94684dc)
+- Inertia keeps gliding through layout re-anchoring and tolerates float drift when scrolling upward (1147ce6, fe99712)
+- Outline and anchor jumps align the target heading with the top of the reading area (1ed1e5a)
+- Directory links and non-Markdown local links open in the system file manager (c8bd146)
+- The Windows file association matches the Rust app and repairs itself after the Rust installer runs (207ca0f, 9d22d5e)
+- Project root detection follows the Rust VCS marker semantics (f1b61c6)
+- Divider repainting covers every column under the window tint (fc0abad)
+- List item body text keeps the body font size (eb19fd0)
+- Path handling and tests work across Windows, macOS and Linux (4e05ac1)
+- The file tree no longer stats the disk every frame: same-file checks are memoized while the explorer root stays unchanged, removing per-frame NTFS file id lookups.
+
+### 📦 Other
+
+- The Go module is scaffolded on mygo with the CLI pinned as a tool in go.mod (977ea57e, a9cc28e)
+- A Scoop manifest template and release notes ship with the release (c73ea3c)
+- Local debug and screenshot artifacts are ignored in .gitignore (92afe75)
 
 The entries below describe the Rust implementation, kept for history.
 

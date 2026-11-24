@@ -3,7 +3,6 @@ package shell
 import (
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -38,6 +37,14 @@ type treeState struct {
 	list   ui.ListState
 	reads  int
 	reveal string
+	root   string
+	// expanded keys are identityKey paths; values keep the spelling that
+	// opened the directory. It is session state, never written to settings.
+	expanded map[string]string
+	// sameFileCache holds every identity comparison's result until the
+	// explorer root changes: NTFS file id lookups are far too slow to
+	// repeat for each row on each frame.
+	sameFileCache map[[2]string]bool
 }
 
 // loadDir lists dir through the cache, reading it again when it is new or
@@ -75,6 +82,10 @@ func (s *Shell) invalidateTreeDir(dir string) {
 // directory, and the Markdown files, with the opening ones' children
 // under them. Hidden entries and other files stay out.
 func (s *Shell) visibleRows(root string) []treeRow {
+	if rootKey := identityKey(root); s.tree.root != rootKey {
+		s.tree.root = rootKey
+		s.tree.sameFileCache = nil
+	}
 	rows := make([]treeRow, 0, len(s.tree.rows))
 	var walk func(dir, rel string, depth int)
 	walk = func(dir, rel string, depth int) {
@@ -110,69 +121,54 @@ func (s *Shell) visibleRows(root string) []treeRow {
 	return rows
 }
 
-// sameDir compares two paths as the platform does: case-insensitively on
-// Windows, where the settings and the tree may spell a directory either way.
-func sameDir(a, b string) bool {
-	return sameFile(filepath.Clean(a), filepath.Clean(b))
+// sameDir compares two paths through the shell's identity cache.
+func (s *Shell) sameDir(a, b string) bool {
+	return s.cachedSameFile(a, b)
 }
 
-// expandedDir reports whether the settings keep dir open.
+// expandedDir reports whether dir is open in this session. The map's key
+// normalization covers case-only and redundant-separator spellings without
+// asking the disk.
 func (s *Shell) expandedDir(dir string) bool {
-	for _, p := range s.Saved.ExpandedDirs {
-		if sameDir(p, dir) {
-			return true
-		}
-	}
-	return false
+	_, ok := s.tree.expanded[identityKey(dir)]
+	return ok
 }
 
-// persistExpanded writes the expanded set through the settings, which is
-// where it survives a restart.
-func (s *Shell) persistExpanded() {
-	if s.Save != nil {
-		_ = s.Save(s.Saved)
-	}
-}
-
-// toggleDir opens or closes a directory row, persisting the expanded set.
+// toggleDir opens or closes a directory row in memory only.
 func (s *Shell) toggleDir(r treeRow) {
 	if !r.Dir {
 		return
 	}
-	if s.expandedDir(r.Path) {
-		s.Saved.ExpandedDirs = slices.DeleteFunc(s.Saved.ExpandedDirs,
-			func(p string) bool { return sameDir(p, r.Path) })
-	} else {
-		s.Saved.ExpandedDirs = append(s.Saved.ExpandedDirs, r.Path)
+	key := identityKey(r.Path)
+	if _, ok := s.tree.expanded[key]; ok {
+		delete(s.tree.expanded, key)
+		return
 	}
-	// One entry per directory: a repeated open must not stack duplicates.
-	slices.Sort(s.Saved.ExpandedDirs)
-	s.Saved.ExpandedDirs = slices.Compact(s.Saved.ExpandedDirs)
-	s.persistExpanded()
+	if s.tree.expanded == nil {
+		s.tree.expanded = make(map[string]string)
+	}
+	s.tree.expanded[key] = r.Path
 }
 
 // expandAncestors opens every directory between root and path, so a
 // reveal shows the file without opening the whole tree.
 func (s *Shell) expandAncestors(root, path string) {
-	root = filepath.Clean(root)
-	added := false
+	cleanRoot := filepath.Clean(root)
+	rootKey := identityKey(root)
 	for dir := filepath.Dir(filepath.Clean(path)); ; dir = filepath.Dir(dir) {
-		if sameDir(dir, root) || !s.underRoot(root, dir) {
+		if identityKey(dir) == rootKey || !s.underRoot(cleanRoot, dir) {
 			break
 		}
 		if !s.expandedDir(dir) {
-			s.Saved.ExpandedDirs = append(s.Saved.ExpandedDirs, dir)
-			added = true
+			if s.tree.expanded == nil {
+				s.tree.expanded = make(map[string]string)
+			}
+			s.tree.expanded[identityKey(dir)] = dir
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
 			break
 		}
-	}
-	if added {
-		slices.Sort(s.Saved.ExpandedDirs)
-		s.Saved.ExpandedDirs = slices.Compact(s.Saved.ExpandedDirs)
-		s.persistExpanded()
 	}
 }
 
@@ -199,7 +195,7 @@ func (s *Shell) RevealFile(path string) {
 // tints: the tab's path and the row's are the same file, spelled either way.
 func (s *Shell) treeActive(r treeRow) bool {
 	tab := s.ActiveTab()
-	return tab != nil && tab.Path != "" && sameFile(tab.Path, r.Path)
+	return tab != nil && tab.Path != "" && s.cachedSameFile(tab.Path, r.Path)
 }
 
 // treeIcon is the glyph of a row: an open or closed folder, the document
@@ -288,7 +284,7 @@ func (s *Shell) filesPane(c *ui.Context) {
 		if reveal := s.tree.reveal; reveal != "" {
 			s.tree.reveal = ""
 			for i, r := range rows {
-				if sameDir(r.Path, reveal) {
+				if s.sameDir(r.Path, reveal) {
 					s.tree.list.ScrollIntoView(i)
 					break
 				}

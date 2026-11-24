@@ -62,7 +62,7 @@ func openTree(t *testing.T, s *Shell, proj string) *ui.Tester {
 	saved.ExplorerRootMode = "project_root"
 	saved.ProjectRootMarkers = []string{"go.mod"}
 	saved.ExplorerSortMode = "name_asc"
-	saved.ExpandedDirs = nil
+	s.tree.expanded = nil
 	s.Saved = saved
 	if err := s.OpenFile(filepath.Join(proj, "root.md")); err != nil {
 		t.Fatal(err)
@@ -98,7 +98,7 @@ func wantRows(t *testing.T, root string, rows []treeRow, want ...string) {
 
 // TestFileTreeStartsCollapsedAndExpands walks a click on a directory:
 // the root's entries show first, the directory's own once clicked, and
-// the expanded set reaches the settings.
+// the expanded set lives in the shell.
 func TestFileTreeStartsCollapsedAndExpands(t *testing.T) {
 	s, dir := newShell(t)
 	proj := treeFixture(t, dir)
@@ -107,8 +107,8 @@ func TestFileTreeStartsCollapsedAndExpands(t *testing.T) {
 	// treeFixture files a go.mod the filter leaves out: it is the root
 	// marker, not a document the pane lists.
 	wantRows(t, proj, s.tree.rows, "a", "root.md")
-	if len(s.Saved.ExpandedDirs) != 0 {
-		t.Fatalf("expanded = %v, want none", s.Saved.ExpandedDirs)
+	if len(s.tree.expanded) != 0 {
+		t.Fatalf("expanded = %v, want none", s.tree.expanded)
 	}
 
 	if err := tt.Click("a"); err != nil {
@@ -119,8 +119,8 @@ func TestFileTreeStartsCollapsedAndExpands(t *testing.T) {
 	if s.tree.rows[1].Depth != 1 || s.tree.rows[2].Depth != 1 {
 		t.Fatalf("child depths = %d, %d, want 1", s.tree.rows[1].Depth, s.tree.rows[2].Depth)
 	}
-	if want := []string{filepath.Join(proj, "a")}; !slices.Equal(s.Saved.ExpandedDirs, want) {
-		t.Fatalf("expanded = %v, want %v", s.Saved.ExpandedDirs, want)
+	if want := []string{filepath.Join(proj, "a")}; !slices.Equal(expandedPaths(s), want) {
+		t.Fatalf("expanded = %v, want %v", expandedPaths(s), want)
 	}
 
 	// Hidden entries stay out of the tree at every level.
@@ -139,14 +139,24 @@ func TestFileTreeStartsCollapsedAndExpands(t *testing.T) {
 	}
 	tt.Frame()
 	wantRows(t, proj, s.tree.rows, "a", "root.md")
-	if want := []string{filepath.Join(proj, "a", "b")}; !slices.Equal(s.Saved.ExpandedDirs, want) {
-		t.Fatalf("expanded after collapse = %v, want %v", s.Saved.ExpandedDirs, want)
+	if want := []string{filepath.Join(proj, "a", "b")}; !slices.Equal(expandedPaths(s), want) {
+		t.Fatalf("expanded after collapse = %v, want %v", expandedPaths(s), want)
 	}
 }
 
-// TestFileTreeRestoresExpandedFromSettings rebuilds the shell over the
-// settings the pane wrote: the directories open again on startup.
-func TestFileTreeRestoresExpandedFromSettings(t *testing.T) {
+// expandedPaths lists the original spellings kept in the memory set.
+func expandedPaths(s *Shell) []string {
+	paths := make([]string, 0, len(s.tree.expanded))
+	for _, p := range s.tree.expanded {
+		paths = append(paths, p)
+	}
+	slices.Sort(paths)
+	return paths
+}
+
+// TestFileTreeExpansionIsSessionOnly rebuilds the shell over the same
+// settings: a new session starts with the tree collapsed.
+func TestFileTreeExpansionIsSessionOnly(t *testing.T) {
 	s, dir := newShell(t)
 	proj := treeFixture(t, dir)
 	tt := openTree(t, s, proj)
@@ -154,10 +164,9 @@ func TestFileTreeRestoresExpandedFromSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	saved := s.Saved
 
 	s2, _ := newShell(t)
-	s2.Saved = saved
+	s2.Saved = s.Saved
 	if err := s2.OpenFile(filepath.Join(proj, "root.md")); err != nil {
 		t.Fatal(err)
 	}
@@ -165,7 +174,10 @@ func TestFileTreeRestoresExpandedFromSettings(t *testing.T) {
 	s2.SetFilesVisible(true)
 	tt2 := s2.render(t)
 	tt2.Frame()
-	wantRows(t, proj, s2.tree.rows, "a", "a/b", "a/y.md", "root.md")
+	wantRows(t, proj, s2.tree.rows, "a", "root.md")
+	if len(s2.tree.expanded) != 0 {
+		t.Fatalf("new shell inherited expanded dirs: %v", s2.tree.expanded)
+	}
 }
 
 // TestFileTreeSortModes runs the four modes through the tree: the order
@@ -377,7 +389,7 @@ func TestRevealFileExpandsAndScrolls(t *testing.T) {
 	if err := s.OpenFile(x); err != nil {
 		t.Fatal(err)
 	}
-	s.Saved.ExpandedDirs = nil
+	s.tree.expanded = nil
 	s.invalidateTree()
 	tt.Frame()
 	if slices.Contains(treeRows(proj, s.tree.rows), "a/b/x.md") {
@@ -392,8 +404,8 @@ func TestRevealFileExpandsAndScrolls(t *testing.T) {
 	}
 	want := []string{filepath.Join(proj, "a"), filepath.Join(proj, "a", "b")}
 	for _, w := range want {
-		if !slices.Contains(s.Saved.ExpandedDirs, w) {
-			t.Fatalf("expanded = %v, want %s", s.Saved.ExpandedDirs, w)
+		if !slices.Contains(expandedPaths(s), w) {
+			t.Fatalf("expanded = %v, want %s", expandedPaths(s), w)
 		}
 	}
 	r, ok := tt.Find("a/b/x.md")

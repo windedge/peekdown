@@ -41,16 +41,6 @@ func deepTreeFixture(t *testing.T, dir string, count int) string {
 			t.Fatal(err)
 		}
 	}
-	expanded := make([]string, 0, count)
-	for i := range count {
-		expanded = append(expanded, filepath.Join(proj, fmt.Sprintf("directory-with-a-really-long-name-number-%03d-for-the-tree", i)))
-	}
-	saved := settings.Default()
-	saved.AutoRefresh = false
-	saved.ExplorerRootMode = "project_root"
-	saved.ProjectRootMarkers = []string{"go.mod"}
-	saved.ExplorerSortMode = "name_asc"
-	saved.ExpandedDirs = expanded
 	return proj
 }
 

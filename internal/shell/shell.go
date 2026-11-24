@@ -434,6 +434,46 @@ func (s *Shell) SelectAll() bool {
 	return true
 }
 
+// statFile is replaceable so tests can count disk lookups in the tree path.
+var statFile = os.Stat
+
+// samePathSpelling compares paths without touching the disk. On Windows a
+// case-only difference still names the same file; elsewhere it does not.
+func samePathSpelling(a, b string) bool {
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(a, b)
+	}
+	return a == b
+}
+
+// identityKey normalizes a path for the tree's in-memory maps. NTFS names
+// are case-insensitive, so Windows folds case; elsewhere spelling stands.
+func identityKey(path string) string {
+	path = filepath.Clean(path)
+	if runtime.GOOS == "windows" {
+		return strings.ToLower(path)
+	}
+	return path
+}
+
+// cachedSameFile memoizes sameFile for the tree's per-frame comparisons.
+// Both outcomes are kept, including a failed stat, until visibleRows sees a
+// different explorer root. The map moves with the Shell, so windows and
+// tests never share results. mygo's UI is single-threaded: no lock needed.
+func (s *Shell) cachedSameFile(a, b string) bool {
+	a, b = filepath.Clean(a), filepath.Clean(b)
+	key := [2]string{a, b}
+	if v, ok := s.tree.sameFileCache[key]; ok {
+		return v
+	}
+	v := sameFile(a, b)
+	if s.tree.sameFileCache == nil {
+		s.tree.sameFileCache = make(map[[2]string]bool)
+	}
+	s.tree.sameFileCache[key] = v
+	return v
+}
+
 // tabIndex returns the index of the first tab with path.
 func (s *Shell) tabIndex(path string) int {
 	for i := range s.Tabs {
@@ -445,22 +485,22 @@ func (s *Shell) tabIndex(path string) int {
 }
 
 // sameFile reports whether an existing tab already shows path's file.
-// The tree, the dialog, a relative command line and macOS's /var alias
-// can each spell one file differently, so ask the disk first. Windows
-// also folds case for paths not on disk; elsewhere a case-only alias
-// names another file and stays distinct. Clean strips the ./ and
-// trailing separators a drag may carry.
+// Identical spelling short-circuits before the disk: on NTFS a file id
+// lookup opens a handle and dominated a real-machine CPU profile. Different
+// spellings still ask the disk, for aliases such as macOS /var and relative
+// paths. The tree caches results through cachedSameFile; tab lookup calls
+// this directly. Clean strips ./ and trailing separators a drag may carry.
 func sameFile(tabPath, path string) bool {
 	tabPath, path = filepath.Clean(tabPath), filepath.Clean(path)
-	if ti, err := os.Stat(tabPath); err == nil {
-		if pi, err := os.Stat(path); err == nil && os.SameFile(ti, pi) {
+	if samePathSpelling(tabPath, path) {
+		return true
+	}
+	if ti, err := statFile(tabPath); err == nil {
+		if pi, err := statFile(path); err == nil && os.SameFile(ti, pi) {
 			return true
 		}
 	}
-	if runtime.GOOS == "windows" {
-		return strings.EqualFold(tabPath, path)
-	}
-	return tabPath == path
+	return samePathSpelling(tabPath, path)
 }
 
 // setPaneVisible applies the desired state at once and saves it. The
@@ -549,8 +589,7 @@ const widthSaveDelay = 300 * time.Millisecond
 const outlineMinWindowWidth = 1100
 
 // persistPaneWidths records both dividers through the settings, straight
-// into Saved and disk like the tree's expanded dirs: the widths are
-// instant state, not settings-dialog fields.
+// into Saved and disk: the widths are not settings-dialog fields.
 func (s *Shell) persistPaneWidths() {
 	s.Saved.SidebarWidth = float64(s.Sidebar.Width)
 	s.Saved.OutlineWidth = float64(s.Outline.Width)

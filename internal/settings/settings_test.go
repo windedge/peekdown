@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -119,7 +120,6 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 	want.Theme = "Dark"
 	want.FontFamily = "Georgia"
 	want.FontSize = 18
-	want.ExpandedDirs = []string{"/a", "/b"}
 	want.SidebarVisible = true
 	want.SidebarWidth = 321
 	want.OutlineVisible = false
@@ -133,6 +133,30 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("round trip: got %+v, want %+v", got, want)
+	}
+}
+
+func TestLoadIgnoresLegacyExpandedField(t *testing.T) {
+	path := filepath.Join(t.TempDir(), FileName)
+	legacy := `{"version":1,"theme":"Dark","expanded_dirs":["/a","/b"]}`
+	if err := os.WriteFile(path, []byte(legacy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Load(path)
+	if err != nil {
+		t.Fatalf("load legacy settings: %v", err)
+	}
+	want := Default()
+	want.Theme = "Dark"
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("legacy load: got %+v, want %+v", got, want)
+	}
+	data, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "expanded_dirs") {
+		t.Fatalf("saved settings still carry expanded_dirs: %s", data)
 	}
 }
 
