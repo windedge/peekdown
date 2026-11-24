@@ -4,8 +4,6 @@ dist/
 *.syso
 .mygo/
 /peekdown
-click.log
-/frame.log
-/zz_frame.log
+*.log
 tmp_shot/
 docs/design/link-hit.md
