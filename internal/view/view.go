@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"image"
 	"math"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -30,6 +31,15 @@ import (
 type State struct {
 	// List is the virtual list of the document's blocks.
 	List ui.ListState
+
+	// The debug switches are set by the host for the opt-in frame trace.
+	// OnDebugBuild hands the layout time back to the frame's summary.
+	DebugFrame   bool
+	DebugSpans   bool
+	DebugLinks   bool
+	DebugRows    bool
+	OnDebugBuild func(time.Duration)
+	debugDetail  int
 
 	// ContentWidth caps the text column and centers it while the list,
 	// and its overlay scrollbar, keep spanning the window: the bar stays
@@ -920,6 +930,22 @@ func runeLen(text string) int { return len([]rune(text)) }
 // state is the authority here: it syncs the view's copy each frame, so
 // SetSearch and ClearSearch on the model show up without further wiring.
 func ScrollView(c *ui.Context, m *doc.Model, st *State) {
+	var began time.Time
+	if st.DebugFrame {
+		began = time.Now()
+	}
+	st.debugDetail = 0
+	defer func() {
+		if !st.DebugFrame {
+			return
+		}
+		elapsed := time.Since(began)
+		if st.OnDebugBuild != nil {
+			st.OnDebugBuild(elapsed)
+		} else {
+			debugView("build=%.1fms", viewMilliseconds(elapsed))
+		}
+	}()
 	st.Matches = m.Matches
 	st.Current = m.Current
 	st.anchorModel = m
@@ -1112,6 +1138,15 @@ func (st *State) scrollPendingMatch(m *doc.Model) {
 func (st *State) Row(c *ui.Context, m *doc.Model, r int) {
 	block := m.RowBlock(r).Index
 	st.ctx = c
+	var began time.Time
+	if st.DebugRows {
+		began = time.Now()
+	}
+	defer func() {
+		if st.DebugRows {
+			st.debugDetailLog("row=%d build=%.1fms", block, viewMilliseconds(time.Since(began)))
+		}
+	}()
 	if st.rowHandles == nil {
 		st.rowHandles = map[int]*ui.Handle{}
 	}
@@ -1466,6 +1501,13 @@ func (st *State) richParagraph(c *ui.Context, m *doc.Model, i int, s style, head
 		return
 	}
 	pieces := st.pieces(c, m, i, s)
+	if st.DebugSpans {
+		count := 0
+		for _, p := range pieces {
+			count += len(p.spans)
+		}
+		st.debugDetailLog("spans block=%d count=%d", i, count)
+	}
 	el := st.linkText(c, i, pieces, ui.Font{Family: tk.sans, Features: "tnum"}).
 		AlignSelf(ui.Stretch).MinWidth(0)
 	if heading {
@@ -1595,6 +1637,9 @@ func (st *State) linkText(c *ui.Context, i int, pieces []piece, font ui.Font) ui
 		}
 	})
 	st.linkParas = append(st.linkParas, rec)
+	if st.DebugLinks && len(rec.segs) > 0 {
+		st.debugDetailLog("links block=%d count=%d first=%q", i, len(rec.segs), rec.segs[0].dest)
+	}
 	return title
 }
 
@@ -2771,3 +2816,21 @@ func (st *State) htmlTable(c *ui.Context, i int, n htmlx.Node, off int) {
 		}
 	})
 }
+
+// debugView writes one opt-in trace line. Detail logging is capped per
+// frame: a document with hundreds of links would otherwise hide the slow
+// frame it was meant to explain.
+func debugView(format string, args ...any) {
+	fmt.Fprintf(os.Stderr, "[view] "+format+"\n", args...)
+}
+
+func (st *State) debugDetailLog(format string, args ...any) {
+	const maxDetailsPerFrame = 4
+	if st.debugDetail >= maxDetailsPerFrame {
+		return
+	}
+	st.debugDetail++
+	debugView(format, args...)
+}
+
+func viewMilliseconds(d time.Duration) float64 { return float64(d) / float64(time.Millisecond) }

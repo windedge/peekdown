@@ -4,5 +4,7 @@ package main
 import "github.com/windedge/peekdown/internal/app"
 
 func main() {
+	app.StartPprof()
+	defer app.StopPprof()
 	app.Run()
 }

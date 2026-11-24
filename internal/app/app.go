@@ -200,6 +200,12 @@ func newShell(a *app) *shell.Shell {
 	return s
 }
 
+// StartPprof arms the optional profiler before the run loop starts.
+func StartPprof() { shell.StartPprof() }
+
+// StopPprof closes a profile when the app exits normally.
+func StopPprof() { shell.StopPprof() }
+
 // Run starts the app, after handling the registration-only command line.
 func Run() {
 	// A portable install registers itself with --register and exits; it

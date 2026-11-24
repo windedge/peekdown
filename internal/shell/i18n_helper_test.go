@@ -11,5 +11,8 @@ import (
 // Every label assertion below reads English.
 func TestMain(m *testing.M) {
 	os.Setenv("MYGO_LOCALE", "en")
-	os.Exit(m.Run())
+	StartPprof()
+	code := m.Run()
+	StopPprof()
+	os.Exit(code)
 }

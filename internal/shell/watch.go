@@ -2,6 +2,7 @@ package shell
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"time"
@@ -37,6 +38,7 @@ func (s *Shell) reloadTab(tab *Tab) bool {
 	if tab == nil || tab.Path == "" {
 		return false
 	}
+	debugWatch("reload path=%s", tab.Path)
 	data, err := os.ReadFile(tab.Path)
 	if err != nil {
 		return false
@@ -63,6 +65,7 @@ func (s *Shell) ApplyWatchReloads() {
 	for s.watchHits != nil {
 		select {
 		case path := <-s.watchHits:
+			debugWatch("hit path=%s", path)
 			if i := s.tabIndex(path); i >= 0 {
 				s.reloadTab(&s.Tabs[i])
 			}
@@ -130,6 +133,7 @@ func (s *Shell) startWatch() {
 	s.watchKick = make(chan []string, 1)
 	hits := make(chan string, watchHitsDepth)
 	s.watchHits = hits
+	debugWatch("start paths=%d", len(s.Tabs))
 	go s.watchLoop(ctx, hits, s.tabPaths())
 }
 
@@ -139,6 +143,7 @@ func (s *Shell) stopWatch() {
 	if s.watchCancel == nil {
 		return
 	}
+	debugWatch("stop")
 	s.watchCancel()
 	s.watchCancel = nil
 	if s.watchDone != nil {
@@ -180,11 +185,13 @@ func (s *Shell) watchLoop(ctx context.Context, hits chan<- string, paths []strin
 				continue
 			}
 			watches[path] = w
+			debugWatch("watch path=%s", path)
 			go s.pumpWatch(ctx, w, hits, path)
 		}
 		for path, w := range watches {
 			if !live[path] {
 				w.Close()
+				debugWatch("unwatch path=%s", path)
 				delete(watches, path)
 			}
 		}
@@ -240,3 +247,12 @@ func (s *Shell) pumpWatch(ctx context.Context, w *mygo.FileWatcher, hits chan<- 
 // watchDebounce waits out editors' bursts of writes; mygo's default is
 // 50 ms, which reloads mid-save. The document watch in mygo uses 100 ms.
 const watchDebounce = 100 * time.Millisecond
+
+// A watcher that leaks handles only shows up over hours, so the frame
+// trace also logs the watch set's changes.
+func debugWatch(format string, args ...any) {
+	if !debugFrameEnabled() {
+		return
+	}
+	fmt.Fprintf(os.Stderr, "[watch] "+format+"\n", args...)
+}

@@ -95,6 +95,9 @@ type Shell struct {
 	// optional readout; it is idle, and pulls no frames, while the switch
 	// is off.
 	fps fpsMeter
+	// debugFrame collects frame gaps and view build times for the optional
+	// stderr trace; idle unless PEEKDOWN_DEBUG_FRAME is set.
+	debugFrame frameDiagnostics
 	// widthSaveTimer is when a sidebar drag's width lands in the
 	// settings: armed by a divider move, cleared once saved.
 	widthSaveTimer time.Time
@@ -773,6 +776,8 @@ func (s *Shell) RegisterShortcuts(c *ui.Context) {
 
 // View renders the whole shell.
 func (s *Shell) View(c *ui.Context) {
+	s.debugFrame.begin(time.Now())
+	defer func() { s.debugFrame.end(time.Now()) }()
 	s.trackFrames(c)
 	s.settlePersist(c)
 	s.RegisterShortcuts(c)
@@ -963,6 +968,14 @@ func (s *Shell) Content(c *ui.Context) {
 		})
 		return
 	}
+	// The view logs its own detail and reports layout time back here only
+	// while the trace is on, so a normal frame pays one bool per tab.
+	st := &tab.State
+	st.DebugFrame = debugFrameEnabled()
+	st.DebugSpans = st.DebugFrame
+	st.DebugLinks = st.DebugFrame
+	st.DebugRows = st.DebugFrame
+	st.OnDebugBuild = s.debugFrame.build
 	// The images resolve against the document's directory, and a tab
 	// opened elsewhere drops its loader here, so every frame tops it up.
 	if tab.State.LoadImage == nil {
@@ -1063,8 +1076,8 @@ func (s *Shell) Content(c *ui.Context) {
 				tab.State.ContentWidth = centeredWidth
 			}
 			ui.Column(c).Grow(1).AlignSelf(ui.Stretch).Children(func() {
-				view.Frontmatter(c, tab.Model, &tab.State)
-				view.ScrollView(c, tab.Model, &tab.State)
+				view.Frontmatter(c, tab.Model, st)
+				view.ScrollView(c, tab.Model, st)
 			})
 		})
 	})
