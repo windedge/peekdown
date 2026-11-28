@@ -29,6 +29,17 @@ Peekdown 是 Markdown 阅读器，Go + [mygo](https://github.com/egoist/mygo) UI
 - **宽度要用 `Width`，不要只写 `MaxWidth`**：`MaxWidth` 只是上限，子列仍按内容收缩，光把 `MaxWidth(440)` 改成 560 不会让列表变宽。要跟随容器又设上限，就用 `Width(min(上限, 窗口宽 - 两侧边距))` 这样的显式宽度。
 - **修改布局后必须截图验证，但只用 headless**：headless 测试通过不代表视觉正确（历史案例：状态栏被挤出、滚动条盖字、placeholder 错位、主题名回落成 i18n key、网格换行、彩点被裁、文字画成实心块，都是截图暴露的）。截图的唯一方式是下面的 headless 流程，**不要重建 exe、不要启动实机窗口、不要鼠标注入**。
 
+## mygo 生命周期规则
+
+- **每帧不要新建 `ui.Handle`**：mygo 只在 engine close 时清空 `rt.refs`（`ui/ref.go:40-54`），而 `applyFocusRequests` 每 pass 全量遍历，句柄必须按稳定身份缓存在 State/Shell 里复用。
+- **泄漏的句柄钉住一帧子树**：`refState.element` 记着最后绑定的元素（`ui/ref.go:77-83`），旧句柄会连带留住那一帧的整棵渲染结果。
+- **内嵌 Handle 的状态别重建**：`ui.ListState`、`ui.ScrollState` 内含 handle，每帧新建或清零等于每帧注册新句柄（`ui/ref.go:40-54`）。
+- **自己持有的 `*ui.TextLayout` 绕过预算淘汰**：mygo 的 text 缓存只管自己（`ui/text_layout.go:84`），自持 layout 的 map 要在宽度、字号、字体或主题变化时整体重建。
+- **`ui.ShapeText` 永不缓存**：每次调用都现算（`ui/text_layout.go:84`），按帧或按行的测量必须自己缓存。
+- **`ui.Bitmap` 的 CPU 像素只有丢掉指针才回收**：位图自带多级纹理（`ui/bitmap.go:22-73`），按 key 缓存时 key 要有界，并在内容版本变化时清掉。
+- **别无条件请求连续帧**：`c.After` / `c.AnimationFrame()`（`ui/context.go:529-551`）会让窗口永不休眠，只在确有动画时调用。
+- **注册式容器的代价由调用方负责**：`rt.refs`、`pathClips`、`states`（`ui/runtime.go:166-169`）随注册量增长，不要把 `rt.*` 的每帧切片存进自己的状态。
+
 ## 验证
 
 ```bash

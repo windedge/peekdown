@@ -121,6 +121,9 @@ type Shell struct {
 	// mermaidCache renders the mermaid blocks of every tab: one app-wide
 	// LRU, shared across tabs and theme or zoom changes.
 	mermaidCache *mermaid.Cache
+	// codeThemes keeps one code palette per accent and appearance: the
+	// shell asked DefaultTheme for a fresh one on every frame.
+	codeThemes map[codeThemeKey]*editor.Theme
 
 	// Load reads the user's settings; nil leaves the defaults.
 	Load          func() settings.Settings
@@ -917,14 +920,27 @@ func (s *Shell) View(c *ui.Context) {
 	}
 }
 
+// codeThemeKey names the two inputs of a code palette: the accent
+// id and the frame's appearance.
+type codeThemeKey struct {
+	id   string
+	dark bool
+}
+
 // accentCodeTheme colors code blocks by the accent theme: mygo's
 // GitHub default for the frame's appearance, with the theme's six
 // tokens over it. mojian keeps petal's DefaultID editor tokens whole,
 // so petal's document stays pixel-equal; every other theme recolors
 // the tokens alone.
 func (s *Shell) accentCodeTheme(c *ui.Context) *editor.Theme {
+	accent := s.accentTheme()
+	dark := c.Theme().Dark
+	key := codeThemeKey{id: accent.ID, dark: dark}
+	if th := s.codeThemes[key]; th != nil {
+		return th
+	}
 	th := editor.DefaultTheme(c.Theme())
-	k := s.accentColors(c)
+	k := accent.of(dark)
 	tok := func(kind editor.TokenKind, i int) { th.Tokens[kind].Color = k.Syntax[i] }
 	tok(editor.TokenKeyword, 0)
 	tok(editor.TokenType, 1)
@@ -932,6 +948,10 @@ func (s *Shell) accentCodeTheme(c *ui.Context) *editor.Theme {
 	tok(editor.TokenNumber, 3)
 	tok(editor.TokenString, 4)
 	tok(editor.TokenComment, 5)
+	if s.codeThemes == nil {
+		s.codeThemes = map[codeThemeKey]*editor.Theme{}
+	}
+	s.codeThemes[key] = th
 	return th
 }
 

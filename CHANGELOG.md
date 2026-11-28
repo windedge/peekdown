@@ -56,6 +56,8 @@ The Go rewrite on mygo's native UI. The reading features of the Rust implementat
 
 ### 🐛 Fix
 
+- Long sessions no longer slow down as link handles accumulate across rebuilt frames.
+- Switching documents and reloading now releases image, mermaid bitmap and row handle caches.
 - A wrapped list item's bullet or number stays beside its first line instead of its middle lines (7275a28)
 - Repeated headers in split tables no longer map to another slice's run, so search and selection highlight the right characters (63fbbd0)
 - Rows keep clearance on the right and the scrollbar hugs the window edge, so the overlay bar no longer covers the document's last characters (002c30e)
