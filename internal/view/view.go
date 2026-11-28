@@ -67,7 +67,11 @@ type State struct {
 	// hit reads the committed frame's rectangles out of band, after the
 	// frame and across scrolls; ctx is the frame's context they take.
 	rowHandles map[int]*ui.Handle
-	ctx        *ui.Context
+	// staleRows lends the press that invalidated a document the rows of
+	// the committed frame, so it can refill the hit cache before the next
+	// frame binds the new document's rows. It is dropped at frame start.
+	staleRows map[int]*ui.Handle
+	ctx       *ui.Context
 
 	// Matches are the search's matches, in document order; Current is the
 	// one the user is on, -1 for none. The view's overlays consume them;
@@ -190,6 +194,13 @@ type State struct {
 	// reads out of band to leave their presses to the buttons.
 	copyHandles map[int]*ui.Handle
 
+	// linkParaHandles and linkSegHandles keep the handles linkText binds,
+	// keyed by block (and by link index within it): mygo registers every
+	// fresh handle in a refs slice it clears only on close, and walking
+	// that slice on each pass slows long sessions down.
+	linkParaHandles map[int]*ui.Handle
+	linkSegHandles  map[int][]*ui.Handle
+
 	// linkParas are the text elements the last built frame drew links in,
 	// one per visible block that holds one, and linkRects the boxes those
 	// links' words took, read from the committed frame between builds.
@@ -238,7 +249,13 @@ type State struct {
 	bitmapCache map[string]*ui.Bitmap
 
 	// layouts cache the shaped text of the blocks the pointer has hit.
-	layouts map[layoutKey]*textLayout
+	// mygo's text budget cannot evict layouts a caller holds, so the map
+	// is rebuilt as one when the column or the shaping font changes.
+	layouts    map[layoutKey]*textLayout
+	layoutsKey string
+	// layoutRoom is the last build's reading-column width: a pointer hit
+	// runs outside the build, where the context has no size to measure.
+	layoutRoom float32
 
 	// docVersion is the model's Version when the caches were built: a
 	// new document leaves them stale, so the handler drops them and the
@@ -542,24 +559,32 @@ func (st *State) Handler(m *doc.Model) func(ui.InputEvent) bool {
 				st.dispatchLink(dest)
 			}
 			st.pressedLink = ""
+			st.staleRows = nil
 			return true
 		}
 		return false
 	}
 }
 
-// invalidateStale drops the layout cache and the selection when the
-// model was scanned again: block indices keep their meaning but name
-// other text, so the old selection points nowhere and the shaped text
-// lies about the new one. The version covers every Set and every fresh
-// parse.
+// invalidateStale drops the caches and the selection when the model was
+// scanned again: block indices keep their meaning but name other text, so
+// the old selection points nowhere and the shaped text lies about the new
+// one. The version covers every Set and every fresh parse. Link and row
+// handles are keyed by block too, so a new document must not inherit ones
+// bound to the old block's text. mygo's refState.element pins the subtree a
+// handle last bound, so keeping a stale handle keeps that frame's render.
 func (st *State) invalidateStale(m *doc.Model) {
 	if v := m.Version(); v != st.docVersion {
 		st.layouts = nil
+		st.imageCache = nil
+		st.bitmapCache = nil
+		st.staleRows, st.rowHandles = st.rowHandles, nil
 		st.Selection.set = false
 		st.Matches = nil
 		st.Current = -1
 		st.copyHandles = nil
+		st.linkParaHandles = nil
+		st.linkSegHandles = nil
 		st.linkParas = st.linkParas[:0]
 		st.docVersion = v
 	}
@@ -854,7 +879,14 @@ func linkDestAt(m *doc.Model, block, off int) string {
 // ends; a press clamps from above the window too, whose point the engine
 // passes on below zero.
 func (st *State) pointAt(m *doc.Model, ev ui.InputEvent, press bool) (selection.Point, bool) {
-	if st.ctx == nil || len(st.rowHandles) == 0 {
+	if st.ctx == nil {
+		return debugPoint(selection.Point{}, false)
+	}
+	rowsByBlock := st.rowHandles
+	if len(rowsByBlock) == 0 {
+		rowsByBlock = st.staleRows
+	}
+	if len(rowsByBlock) == 0 {
 		return debugPoint(selection.Point{}, false)
 	}
 	listRect := st.List.Handle.Bounds(st.ctx)
@@ -862,8 +894,8 @@ func (st *State) pointAt(m *doc.Model, ev ui.InputEvent, press bool) (selection.
 		block int
 		rect  ui.Rect
 	}
-	rows := make([]hit, 0, len(st.rowHandles))
-	for block, handle := range st.rowHandles {
+	rows := make([]hit, 0, len(rowsByBlock))
+	for block, handle := range rowsByBlock {
 		rect := handle.Bounds(st.ctx)
 		if rect.W <= 0 && rect.H <= 0 {
 			continue
@@ -949,14 +981,17 @@ func ScrollView(c *ui.Context, m *doc.Model, st *State) {
 	st.Matches = m.Matches
 	st.Current = m.Current
 	st.anchorModel = m
+	st.layoutRoom = st.tableRoom(c)
 	// The first frame records the model's version: the handler's staleness
 	// check has nothing to drop before one was built.
 	if st.docVersion == 0 {
 		st.docVersion = m.Version()
 	}
 	// The links the frame draws are recorded as its visible rows build, so
-	// the last frame's are dropped here.
+	// the last frame's are dropped here. A press that invalidated a document
+	// has finished reading the previous frame's rows by now.
 	st.linkParas = st.linkParas[:0]
+	st.staleRows = nil
 	// The glide writes the offset before the list is built, so its
 	// TrackScroll takes the new place in this frame: a write after the list
 	// exists reaches the container only after the list laid its rows out,
@@ -1616,9 +1651,17 @@ func (st *State) linkText(c *ui.Context, i int, pieces []piece, font ui.Font) ui
 	if !linked {
 		return withFont(ui.RichText(c, spans...), font)
 	}
-	rec := linkPara{block: i, spans: spans, text: joinSpans(spans), font: font, h: &ui.Handle{}}
+	if st.linkParaHandles == nil {
+		st.linkParaHandles = map[int]*ui.Handle{}
+	}
+	paraHandle := st.linkParaHandles[i]
+	if paraHandle == nil {
+		paraHandle = &ui.Handle{}
+		st.linkParaHandles[i] = paraHandle
+	}
+	rec := linkPara{block: i, spans: spans, text: joinSpans(spans), font: font, h: paraHandle}
 	title := withFont(ui.RichText(c), font).Bind(rec.h)
-	at := 0
+	at, seg := 0, 0
 	title.Children(func() {
 		for _, p := range pieces {
 			n := 0
@@ -1630,7 +1673,16 @@ func (st *State) linkText(c *ui.Context, i int, pieces []piece, font ui.Font) ui
 				at += n
 				continue
 			}
-			h := &ui.Handle{}
+			if st.linkSegHandles == nil {
+				st.linkSegHandles = map[int][]*ui.Handle{}
+			}
+			segs := st.linkSegHandles[i]
+			for len(segs) <= seg {
+				segs = append(segs, &ui.Handle{})
+			}
+			st.linkSegHandles[i] = segs
+			h := segs[seg]
+			seg++
 			ui.RichText(c, p.spans...).Cursor(ui.CursorPointer).Tooltip(linkTip(p.dest)).Bind(h)
 			rec.segs = append(rec.segs, linkSeg{dest: p.dest, from: at, to: at + n, h: h})
 			at += n
@@ -2617,8 +2669,12 @@ func runText(m *doc.Model, block int) string {
 // by block, width and size: the selection addresses runes, so the text
 // it shapes is the run table's.
 func (st *State) layout(block int, text string, width, size float32) *ui.TextLayout {
-	if st.layouts == nil {
-		st.layouts = map[layoutKey]*textLayout{}
+	// The width a row can reach depends on the window and the reading
+	// column's cap; a font change reshapes at new metrics. One key covers
+	// both so a resized window or a settings save leaves no old shaping.
+	layoutsKey := fmt.Sprintf("%g|%g|%s", st.layoutRoom, st.bodySize(), st.FontFamily)
+	if st.layouts == nil || st.layoutsKey != layoutsKey {
+		st.layouts, st.layoutsKey = map[layoutKey]*textLayout{}, layoutsKey
 	}
 	key := layoutKey{block: block, width: width, size: size}
 	if entry := st.layouts[key]; entry != nil && entry.width == width {
