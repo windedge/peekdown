@@ -3,7 +3,6 @@
 package register
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -11,79 +10,114 @@ import (
 	"golang.org/x/sys/windows/registry"
 )
 
-func mustString(t *testing.T, path, name string) string {
-	t.Helper()
-	k, err := registry.OpenKey(registry.CURRENT_USER, path, registry.QUERY_VALUE)
+func readString(root registry.Key, path, name string) (string, error) {
+	k, err := registry.OpenKey(root, path, registry.QUERY_VALUE)
 	if err != nil {
-		t.Fatalf("open %s: %v", path, err)
+		return "", err
 	}
 	defer k.Close()
 	v, _, err := k.GetStringValue(name)
+	return v, err
+}
+
+func mustString(t *testing.T, path, name string) string {
+	t.Helper()
+	v, err := readString(registry.CURRENT_USER, path, name)
 	if err != nil {
 		t.Fatalf("read %s %s: %v", path, name, err)
 	}
 	return v
 }
 
-// TestRegister runs Register and reads the keys back. It writes the
-// real ProgID keys under HKCU, so the keys
-// are the registration itself: nothing cleans them up, or the .md
-// default value would outlive its ProgID tree and orphan a double-click.
+// TestRegister reads back the keys written for a throwaway extension and
+// a fake exe. It never writes the real markdown ProgIDs: the test binary
+// is deleted after the run, so leaving its path there breaks double-click.
 func TestRegister(t *testing.T) {
-	note, err := Register()
+	const ext = "zktestassoc"
+	const fakeExe = `C:\peekdown-register-test\peekdown-fake.exe`
+	progID := appProgID(ext)
+	exeName := filepath.Base(fakeExe)
+	class := `Software\Classes\` + progID
+	extKey := `Software\Classes\.` + ext
+	apps := `Software\Classes\Applications\` + exeName
+	t.Cleanup(func() {
+		deleteTree(registry.CURRENT_USER, class)
+		deleteTree(registry.CURRENT_USER, extKey)
+		deleteTree(registry.CURRENT_USER, apps)
+	})
+
+	type realCommand struct{ ext, path, before string }
+	var realCommands []realCommand
+	for _, realExt := range []string{"md", "markdown"} {
+		path := appProgID(realExt) + `\shell\open\command`
+		before, err := readString(registry.CLASSES_ROOT, path, "")
+		if err != nil {
+			t.Fatalf("read real .%s command: %v", realExt, err)
+		}
+		realCommands = append(realCommands, realCommand{realExt, path, before})
+	}
+
+	note, err := register(fakeExe, []string{"." + ext})
 	if err != nil {
 		t.Fatalf("register: %v", err)
 	}
 	_ = note
 
-	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, ext := range []string{"md", "markdown"} {
-		progID := appProgID(ext)
-		if progID != "com.windedge.peekdown."+ext {
-			t.Errorf("progID for .%s: %q", ext, progID)
-		}
-		if got := mustString(t, `Software\Classes\`+progID, ""); got != "Markdown Document" {
-			t.Errorf("ProgID default: %q", got)
-		}
-		if got := mustString(t, `Software\Classes\`+progID, "FriendlyAppName"); got != "Peekdown" {
-			t.Errorf("FriendlyAppName: %q", got)
-		}
-		if got := mustString(t, `Software\Classes\`+progID+`\DefaultIcon`, ""); got != exe+",0" {
-			t.Errorf("DefaultIcon: %q", got)
-		}
-		if got := mustString(t, `Software\Classes\`+progID+`\shell\open`, "FriendlyAppName"); got != "Peekdown" {
-			t.Errorf("shell open FriendlyAppName: %q", got)
-		}
-		if got := mustString(t, `Software\Classes\`+progID+`\shell\open\command`, ""); got != `"`+exe+`" "%1"` {
-			t.Errorf("shell open command: %q", got)
-		}
-		if got := mustString(t, `Software\Classes\.`+ext, ""); got != progID {
-			t.Errorf("extension default: %q", got)
-		}
-		if got := mustString(t, `Software\Classes\.`+ext+`\OpenWithProgids`, progID); got != "" {
-			t.Errorf("OpenWithProgids %s: %q", progID, got)
-		}
-		k, err := registry.OpenKey(registry.CURRENT_USER, `Software\Classes\.`+ext+`\OpenWithProgids`, registry.QUERY_VALUE)
+	for _, real := range realCommands {
+		got, err := readString(registry.CLASSES_ROOT, real.path, "")
 		if err != nil {
-			t.Fatalf("open OpenWithProgids: %v", err)
+			t.Errorf("read real .%s command: %v", real.ext, err)
+			continue
 		}
-		if _, _, err := k.GetStringValue(legacyProgID); err != nil {
-			t.Errorf("OpenWithProgids %s: %v", legacyProgID, err)
+		if got != real.before {
+			t.Errorf("real .%s command changed: before %q, after %q", real.ext, real.before, got)
 		}
-		k.Close()
 	}
-	exeName := filepath.Base(exe)
-	apps := `Software\Classes\Applications\` + exeName
+
+	k, err := registry.OpenKey(registry.CURRENT_USER, class, registry.QUERY_VALUE)
+	if err != nil {
+		t.Fatalf("open ProgID key: %v", err)
+	}
+	k.Close()
+	if progID != "com.windedge.peekdown."+ext {
+		t.Errorf("progID for .%s: %q", ext, progID)
+	}
+	if got := mustString(t, class, ""); got != "Markdown Document" {
+		t.Errorf("ProgID default: %q", got)
+	}
+	if got := mustString(t, class, "FriendlyAppName"); got != "Peekdown" {
+		t.Errorf("FriendlyAppName: %q", got)
+	}
+	if got := mustString(t, class+`\DefaultIcon`, ""); got != fakeExe+",0" {
+		t.Errorf("DefaultIcon: %q", got)
+	}
+	if got := mustString(t, class+`\shell\open`, "FriendlyAppName"); got != "Peekdown" {
+		t.Errorf("shell open FriendlyAppName: %q", got)
+	}
+	if got := mustString(t, class+`\shell\open\command`, ""); got != `"`+fakeExe+`" "%1"` {
+		t.Errorf("shell open command: %q", got)
+	}
+	if got := mustString(t, extKey, ""); got != progID {
+		t.Errorf("extension default: %q", got)
+	}
+	if got := mustString(t, extKey+`\OpenWithProgids`, progID); got != "" {
+		t.Errorf("OpenWithProgids %s: %q", progID, got)
+	}
+	k, err = registry.OpenKey(registry.CURRENT_USER, extKey+`\OpenWithProgids`, registry.QUERY_VALUE)
+	if err != nil {
+		t.Fatalf("open OpenWithProgids: %v", err)
+	}
+	if _, _, err := k.GetStringValue(legacyProgID); err != nil {
+		t.Errorf("OpenWithProgids %s: %v", legacyProgID, err)
+	}
+	k.Close()
 	if got := mustString(t, apps, "FriendlyAppName"); got != "Peekdown" {
 		t.Errorf("Applications FriendlyAppName: %q", got)
 	}
 	if got := mustString(t, apps+`\shell\open`, "FriendlyAppName"); got != "Peekdown" {
 		t.Errorf("Applications shell open FriendlyAppName: %q", got)
 	}
-	if got := mustString(t, apps+`\shell\open\command`, ""); got != `"`+exe+`" "%1"` {
+	if got := mustString(t, apps+`\shell\open\command`, ""); got != `"`+fakeExe+`" "%1"` {
 		t.Errorf("Applications command: %q", got)
 	}
 }

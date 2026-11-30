@@ -59,16 +59,29 @@ const legacyProgID = "Peekdown.Markdown"
 // Windows only overrides them with a UserChoice naming an installed app;
 // the returned hint covers that case.
 func Register() (string, error) {
-	exe, err := os.Executable()
-	if err != nil {
-		return "", err
+	return register("", nil)
+}
+
+// register takes the executable path and extensions explicitly so a test
+// can register a throwaway extension without rewriting real associations.
+func register(exe string, exts []string) (string, error) {
+	if exe == "" {
+		var err error
+		exe, err = os.Executable()
+		if err != nil {
+			return "", err
+		}
+	}
+	if len(exts) == 0 {
+		exts = []string{"md", "markdown"}
 	}
 	exeName := filepath.Base(exe)
 	open := `"` + exe + `" "%1"`
 	const docName = "Markdown Document" // mygo.json fileAssociations[0].name
 	var notes []string
 
-	for _, ext := range []string{"md", "markdown"} {
+	for _, ext := range exts {
+		ext = strings.TrimPrefix(ext, ".")
 		progID := appProgID(ext)
 		// The ProgID root, its icon and verb mirror registry.rs. The
 		// FriendlyAppName values and the command naming the exe, not the
