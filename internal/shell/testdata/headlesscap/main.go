@@ -47,7 +47,7 @@ func main() {
 	s.OpenPaths([]string{dir + "/a.md", dir + "/b.md"})
 	tt.Frame()
 	tt.Frame()
-	cap(tt, dir+"/tabs-mojian-light.png")
+	cap(tt, dir+"/tabs-light.png")
 
 	tt2 := ui.NewTester(func(c *ui.Context) {
 		c.DisableAnimations()
@@ -57,5 +57,5 @@ func main() {
 	tt2.SetTitleBar(ui.TitleBar{Height: shell.TitleBarHeight})
 	tt2.Frame()
 	tt2.Frame()
-	cap(tt2, dir+"/tabs-mojian-dark.png")
+	cap(tt2, dir+"/tabs-dark.png")
 }

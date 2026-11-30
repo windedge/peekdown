@@ -138,7 +138,7 @@ func TestDefaultAccentThemeTokensAreComplete(t *testing.T) {
 	}
 }
 
-// petal keeps mojian's DefaultID palette for users who saved it.
+// petal keeps its historical palette for users who saved it.
 func TestPetalKeepsItsPalette(t *testing.T) {
 	petal := accentThemeByID(petalID)
 	if petal.ID != "petal" {

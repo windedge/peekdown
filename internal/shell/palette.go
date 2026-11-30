@@ -10,8 +10,8 @@ import (
 	"github.com/windedge/peekdown/locales"
 )
 
-// The accent cards' measures, from mojian's theme popover: a 540 DIP
-// panel's 2x5 grid and the previews inside each card.
+// The accent cards' measures, from the theme popover's design: a 540
+// DIP panel's 2x5 grid and the previews inside each card.
 const (
 	paletteWidth   float32 = 540
 	palettePad     float32 = 12
@@ -36,7 +36,7 @@ const (
 	paletteCaret   float32 = 8
 	paletteDot     float32 = 5
 	// The dots row spans the window's content, split into eight dots and
-	// the seven gaps between them, as mojian's PaintPreview draws it.
+	// the seven gaps between them, as the preview's design draws it.
 	paletteDotGap float32 = 3
 	paletteDots           = 8
 	// paletteAa and paletteName are the preview's two type sizes, .thm-aa's
@@ -101,7 +101,7 @@ func (s *Shell) setAccentTheme(id string) {
 // gradient, an inner card with "Aa", a fake path line and the eight
 // syntax dots, and the theme's name under it. The chosen card's preview
 // takes a 2 DIP outline in the window's own accent, and its name the
-// accent with it, as mojian marks the pick.
+// accent with it, which is how the design marks the pick.
 func themeCard(c *ui.Context, th AccentTheme, chosen bool, cardW float32, onPick func()) {
 	t := c.Theme()
 	k := th.of(t.Dark)
@@ -193,7 +193,7 @@ func faintText(c *ui.Context) ui.Color {
 
 // previewText is the preview's text color: the tokens carry no text
 // color, so the miniature draws near-black in a light window and
-// near-white in a dark one, as mojian's --pv-text does.
+// near-white in a dark one, per the design's --pv-text.
 func previewText(dark bool) ui.Color {
 	if dark {
 		return ui.RGB(243, 240, 244)
@@ -203,7 +203,7 @@ func previewText(dark bool) ui.Color {
 
 // previewDotColor is the i-th of the eight dots: the theme's foreground
 // first, then its six syntax colors, and the gray that closes the row,
-// the order mojian's terminal palette lists them in.
+// the order a terminal palette lists them in.
 func previewDotColor(k AccentColors, text ui.Color, i int) ui.Color {
 	switch {
 	case i == 0:

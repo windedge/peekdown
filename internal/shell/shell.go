@@ -929,9 +929,9 @@ type codeThemeKey struct {
 
 // accentCodeTheme colors code blocks by the accent theme: mygo's
 // GitHub default for the frame's appearance, with the theme's six
-// tokens over it. mojian keeps petal's DefaultID editor tokens whole,
-// so petal's document stays pixel-equal; every other theme recolors
-// the tokens alone.
+// tokens over it. petal keeps its default editor tokens whole, so
+// petal's document stays pixel-equal; every other theme recolors the
+// tokens alone.
 func (s *Shell) accentCodeTheme(c *ui.Context) *editor.Theme {
 	accent := s.accentTheme()
 	dark := c.Theme().Dark
@@ -968,9 +968,9 @@ func (s *Shell) accentColors(c *ui.Context) AccentColors {
 }
 
 // applyAccentTheme gives the frame the widget theme with the accent
-// theme's tokens pressed onto a copy of it, as mojian's windowTheme
-// builds on mygo's theme: the frame's light or dark still rules, only
-// the hue tokens change. It returns the theme the frame draws with.
+// theme's tokens pressed onto a copy of it, the way the design's
+// windowTheme builds on mygo's theme: the frame's light or dark still
+// rules, only the hue tokens change. It returns the theme the frame draws with.
 func (s *Shell) applyAccentTheme(c *ui.Context, k AccentColors) *ui.Theme {
 	return applyAccentTheme(c.Theme(), k)
 }
@@ -1013,8 +1013,8 @@ func (s *Shell) Content(c *ui.Context) {
 		c.Toast(locales.CopiedCode())
 	}
 	// The code highlight follows the accent theme: its six tokens come
-	// from the same table as the window's colors, petal keeping the GitHub
-	// palette from mojian's DefaultID special case.
+	// from the same table as the window's colors, petal keeping its
+	// default GitHub palette.
 	tab.State.CodeTheme = s.accentCodeTheme(c)
 	// The document area's context menu: the commands act on the open
 	// document, whichever row the click landed on. Rebound every frame like

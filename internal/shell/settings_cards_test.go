@@ -20,7 +20,7 @@ func settingsBareFrame(t *testing.T, w, h int) *ui.Tester {
 }
 
 // TestSettingsDialogCardSurfaces checks the dialog's new card language:
-// mojian's Backdrop dims the window, the panel is CardFocused inside a
+// the backdrop dims the window, the panel is CardFocused inside a
 // focused rim, and each section is a translucent Card on that panel.
 func TestSettingsDialogCardSurfaces(t *testing.T) {
 	const w, h = 1400, 880

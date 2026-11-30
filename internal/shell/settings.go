@@ -15,9 +15,9 @@ import (
 	"github.com/windedge/peekdown/locales"
 )
 
-// The settings dialog follows mojian's two-column measures: a rail of
-// pages on the left, one section's card on the right, and the same
-// two-line rows inside that card.
+// The settings dialog follows a two-column layout: a rail of pages on
+// the left, one section's card on the right, and the same two-line rows
+// inside that card.
 const (
 	settingsWidth          = 900
 	settingsMaxHeight      = 640
@@ -337,8 +337,8 @@ func (s *Shell) settlePersist(c *ui.Context) {
 	s.persist()
 }
 
-// settingRow lays out one setting mojian's way: the label (13/500) over
-// an optional detail line (11.5 muted) in a growing column, the control
+// settingRow lays out one setting: the label (13/500) over an optional
+// detail line (11.5 muted) in a growing column, the control
 // shrink-wrapped at the row's end, both centered. A hairline divides the
 // rows but never leads the card.
 func (s *Shell) settingRow(c *ui.Context, title, detail string, control func()) {
@@ -409,7 +409,7 @@ func (s *Shell) themeSegmented(c *ui.Context) {
 }
 
 // segmentedRow is the two-way segmented control (layout, explorer root)
-// mojian's choice rows use, reading and writing the index idx holds and
+// the choice rows use, reading and writing the index idx holds and
 // mapping the choice through onSegmented.
 func (s *Shell) segmentedRow(c *ui.Context, key string, idx *int, label string, choices ...string) {
 	seg := ui.SegmentedBase(c.Key(key), idx, len(choices))
@@ -423,15 +423,15 @@ func (s *Shell) segmentedRow(c *ui.Context, key string, idx *int, label string, 
 	seg.Track.OnChange(func() { s.onSegmented(key, idx) })
 }
 
-// styleSegmented dresses a segmented track as mojian's choice rows do:
-// a hover-tinted pill with a hairline, its segments inset 3 DIPs.
+// styleSegmented dresses a segmented track as the choice rows do: a
+// hover-tinted pill with a hairline, its segments inset 3 DIPs.
 func (s *Shell) styleSegmented(c *ui.Context, track ui.Element, label string) {
 	track.Padding(3).Radius(8).Background(c.Theme().SurfaceHover).BorderWidth(1).
 		BorderColor(c.Theme().Border).Gap(2).Label(label)
 }
 
-// segment dresses one choice mojian's way: the chosen one lifts onto the
-// surface color, the rest tint on hover.
+// segment dresses one choice: the chosen one lifts onto the surface
+// color, the rest tint on hover.
 func (s *Shell) segment(c *ui.Context, b ui.Element, n, chosen int, label string) {
 	t := c.Theme()
 	b.Padding(4, 11).Radius(6).Cursor(ui.CursorPointer)

@@ -1,7 +1,7 @@
 // Package shell holds the application shell: tabs, sidebar, settings
 // dialog and menus. This file is the accent-theme token layer: the ten
-// hue families of the mojian theme-switch design, in both appearances,
-// driving the window's gradient, the accent the widgets use and the code
+// hue families of the theme-switch design, in both appearances, driving
+// the window's gradient, the accent the widgets use and the code
 // highlight's tokens.
 package shell
 
@@ -10,9 +10,9 @@ import (
 )
 
 // AccentTheme is one accent theme in both appearances. The values come
-// verbatim from the theme-switch design's token tables, recomputed by
-// its one-shot script from mojian's oklch pipeline; the numbers are not
-// to be retuned here.
+// verbatim from the theme-switch design's token tables, precomputed by
+// an oklch pipeline script outside this tree; the numbers are not to be
+// retuned here.
 type AccentTheme struct {
 	ID      string
 	NameKey string
@@ -41,16 +41,16 @@ type AccentColors struct {
 	// selected row takes; SurfaceHover the fill a hovered one takes.
 	Panel, Card, CardFocused, PanelSel, SurfaceHover ui.Color
 	// Backdrop dims the window behind a dialog; it follows the window's
-	// appearance rather than the accent hue, as mojian's Backdrop does.
+	// appearance rather than the accent hue.
 	Backdrop ui.Color
 	// Syntax are the code highlight's tokens: keyword, type, function,
 	// number, string and comment.
 	Syntax [6]ui.Color
 }
 
-// petalID is mojian's own DefaultID. Its set keeps the literal palette
-// mojian's theme.go has always drawn, including the DefaultID special
-// case, independent of this build's default.
+// petalID is the accent themes' default. Its set keeps the literal
+// palette petal has always drawn, including its Danger, Attention and
+// syntax colors, independent of this build's default.
 const petalID = "petal"
 
 func rgba(r, g, b uint8, a float32) ui.Color { return ui.RGBA(r, g, b, a) }
@@ -257,7 +257,7 @@ var accentThemes = []AccentTheme{
 }
 
 // accentThemeByID resolves an accent theme's id, unknown and empty ids
-// falling back to the default paper, as mojian's Resolve does.
+// falling back to the default paper.
 func accentThemeByID(id string) AccentTheme {
 	for i := range accentThemes {
 		if accentThemes[i].ID == id {
@@ -290,9 +290,9 @@ func (a AccentTheme) of(dark bool) AccentColors {
 }
 
 // applyAccentTheme copies the frame's theme over with the accent
-// theme's tokens, as mojian's UI() recolors mygo's widget theme: the
-// accent and its pressed and hover states, the text selection and the
-// focus ring, and the surfaces the shell paints itself. The light/dark
+// theme's tokens: the accent and its pressed and hover states, the text
+// selection and the focus ring, and the surfaces the shell paints
+// itself. The light/dark
 // dimension stays with the frame's theme; only the hue tokens change.
 func applyAccentTheme(t *ui.Theme, k AccentColors) *ui.Theme {
 	u := *t
@@ -315,7 +315,7 @@ func applyAccentTheme(t *ui.Theme, k AccentColors) *ui.Theme {
 	u.Surface = k.Panel
 	u.SurfaceHover = k.SurfaceHover
 	// The tokens carry no text color, so the pressed face steps to the
-	// hover's rather than a mix against text, as mojian's UI() does.
+	// hover's rather than a mix against text.
 	u.SurfacePressed = k.SurfaceHover
 	u.Background = k.BgBottom
 	return &u
@@ -323,7 +323,7 @@ func applyAccentTheme(t *ui.Theme, k AccentColors) *ui.Theme {
 
 // accentTextOf is black on a light accent and white on a dark one, read
 // from the accent's luminance so a pale accent keeps its labels
-// readable, as mojian's accentText does.
+// readable.
 func accentTextOf(c ui.Color) ui.Color {
 	lum := 0.2126*float32(c.R) + 0.7152*float32(c.G) + 0.0722*float32(c.B)
 	if lum > 165 {
@@ -332,8 +332,8 @@ func accentTextOf(c ui.Color) ui.Color {
 	return ui.RGB(255, 255, 255)
 }
 
-// cardRim is mojian's card border token: a white hairline on the
-// focused document card, a fainter one on the translucent side panels.
+// cardRim is the card border token: a white hairline on the focused
+// document card, a fainter one on the translucent side panels.
 func cardRim(t *ui.Theme, focused bool) ui.Color {
 	if t.Dark {
 		if focused {
@@ -347,7 +347,7 @@ func cardRim(t *ui.Theme, focused bool) ui.Color {
 	return rgba(255, 255, 255, 0.85)
 }
 
-// cardShadow is mojian's shadow token for the two card layers.
+// cardShadow is the shadow token for the two card layers.
 func cardShadow(t *ui.Theme, focused bool) ui.Color {
 	if t.Dark {
 		if focused {
@@ -365,7 +365,7 @@ func cardShadow(t *ui.Theme, focused bool) ui.Color {
 // and the document: three vertical gradient bands from the top through
 // mid and low to the bottom, then the horizontal tint over the whole
 // rect toward the right edge. The band heights and the tint's fade are
-// mojian's PaintBackground.
+// this design's measures.
 func paintAccentBackground(p *ui.Painter, r ui.Rect, k AccentColors) {
 	h1, h2 := r.H*0.38, r.H*0.32
 	p.FillGradient(ui.Rect{X: r.X, Y: r.Y, W: r.W, H: h1 + 1},
