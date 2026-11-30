@@ -253,6 +253,10 @@ type State struct {
 	// is rebuilt as one when the column or the shaping font changes.
 	layouts    map[layoutKey]*textLayout
 	layoutsKey string
+	// hitTexts are the spans and font the last frame actually drew for a
+	// block. The pointer runs outside the build, where there is no theme
+	// to rebuild them from, so the render records them for the hit.
+	hitTexts map[int]hitText
 	// layoutRoom is the last build's reading-column width: a pointer hit
 	// runs outside the build, where the context has no size to measure.
 	layoutRoom float32
@@ -576,6 +580,7 @@ func (st *State) Handler(m *doc.Model) func(ui.InputEvent) bool {
 func (st *State) invalidateStale(m *doc.Model) {
 	if v := m.Version(); v != st.docVersion {
 		st.layouts = nil
+		st.hitTexts = nil
 		st.imageCache = nil
 		st.bitmapCache = nil
 		st.staleRows, st.rowHandles = st.rowHandles, nil
@@ -927,7 +932,13 @@ func (st *State) pointAt(m *doc.Model, ev ui.InputEvent, press bool) (selection.
 // them.
 func (st *State) offsetAt(m *doc.Model, block int, rect, listRect ui.Rect, x, y float32) int {
 	text := runText(m, block)
-	width := rect.W
+	hit, shaped := st.hitTexts[block]
+	if shaped {
+		text = hit.text
+	}
+	// The row pads the reading column on the right for the overlay
+	// scrollbar; the drawn text is shaped inside that padding.
+	width := rect.W - rowClearance
 	if width <= 0 {
 		width = 10000
 	}
@@ -991,6 +1002,7 @@ func ScrollView(c *ui.Context, m *doc.Model, st *State) {
 	// the last frame's are dropped here. A press that invalidated a document
 	// has finished reading the previous frame's rows by now.
 	st.linkParas = st.linkParas[:0]
+	st.hitTexts = nil
 	st.staleRows = nil
 	// The glide writes the offset before the list is built, so its
 	// TrackScroll takes the new place in this frame: a write after the list
@@ -1635,6 +1647,13 @@ func (st *State) pieces(c *ui.Context, m *doc.Model, i int, s style) []piece {
 	return out
 }
 
+// hitText is the shaping input a frame handed to ui.RichText for one block.
+type hitText struct {
+	spans []ui.Span
+	font  ui.Font
+	text  string
+}
+
 // linkText builds block i's text as one element: its prose as spans, and
 // each link as an inline element of its own, which the engine lays into
 // the paragraph, hits over the words' own boxes and gives the hand cursor.
@@ -1648,6 +1667,10 @@ func (st *State) linkText(c *ui.Context, i int, pieces []piece, font ui.Font) ui
 		spans = append(spans, p.spans...)
 		linked = linked || p.dest != ""
 	}
+	if st.hitTexts == nil {
+		st.hitTexts = map[int]hitText{}
+	}
+	st.hitTexts[i] = hitText{spans: spans, font: font, text: joinSpans(spans)}
 	if !linked {
 		return withFont(ui.RichText(c, spans...), font)
 	}
@@ -2665,14 +2688,24 @@ func runText(m *doc.Model, block int) string {
 	return m.Plain(block)
 }
 
-// layout shapes a block's text at a row's width and font size, caching
-// by block, width and size: the selection addresses runes, so the text
-// it shapes is the run table's.
+// layout shapes a block at a row's width and font size, caching by block,
+// width and size. A block the frame drew as rich text keeps the spans and
+// font it drew with: shaping plain text would move every rune after an
+// inline code chip, whose mono glyphs and padding the drawn layout includes.
 func (st *State) layout(block int, text string, width, size float32) *ui.TextLayout {
 	// The width a row can reach depends on the window and the reading
-	// column's cap; a font change reshapes at new metrics. One key covers
-	// both so a resized window or a settings save leaves no old shaping.
-	layoutsKey := fmt.Sprintf("%g|%g|%s", st.layoutRoom, st.bodySize(), st.FontFamily)
+	// column's cap; a font change reshapes at new metrics. The mono font
+	// and the chip's metrics move the runes too, so they ride the key.
+	mono := st.MonoFontFamily
+	if mono == "" {
+		mono = fontMono
+	}
+	monoSize := st.MonoFontSize
+	if monoSize <= 0 {
+		monoSize = defaultMonoSize
+	}
+	layoutsKey := fmt.Sprintf("%g|%g|%s|%s|%g|%g|%g", st.layoutRoom, st.bodySize(),
+		st.FontFamily, mono, monoSize, inlineCodeScale, inlineCodePadding)
 	if st.layouts == nil || st.layoutsKey != layoutsKey {
 		st.layouts, st.layoutsKey = map[layoutKey]*textLayout{}, layoutsKey
 	}
@@ -2680,7 +2713,12 @@ func (st *State) layout(block int, text string, width, size float32) *ui.TextLay
 	if entry := st.layouts[key]; entry != nil && entry.width == width {
 		return entry.layout
 	}
-	layout := ui.ShapeText(text, ui.Font{Size: size}, width)
+	var layout *ui.TextLayout
+	if hit, ok := st.hitTexts[block]; ok {
+		layout = ui.ShapeRichText(hit.spans, hit.font, width)
+	} else {
+		layout = ui.ShapeText(text, ui.Font{Size: size}, width)
+	}
 	st.layouts[key] = &textLayout{layout: layout, width: width}
 	return layout
 }

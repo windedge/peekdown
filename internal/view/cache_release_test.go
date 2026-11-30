@@ -93,7 +93,7 @@ func TestLayoutsRebuiltOnColumnChange(t *testing.T) {
 	if len(st.layouts) == 0 {
 		t.Fatal("the press filled no layouts")
 	}
-	oldKey, oldEntry := st.layoutsKey, st.layouts[layoutKey{block: m.Blocks()[0].Index, width: 600, size: 15}]
+	oldKey, oldEntry := st.layoutsKey, st.layouts[layoutKey{block: m.Blocks()[0].Index, width: 600 - rowClearance, size: 15}]
 	if oldEntry == nil {
 		t.Fatalf("no body layout in %v", st.layouts)
 	}

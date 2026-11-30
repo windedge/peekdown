@@ -3,6 +3,8 @@ package selection
 import (
 	"strings"
 
+	"github.com/egoist/mygo/ui/markdown/parser"
+
 	"github.com/windedge/peekdown/internal/doc"
 )
 
@@ -73,6 +75,14 @@ func (s Selection) MarkdownOf(m *doc.Model) string {
 			continue
 		}
 		if from > 0 || to < runeLen(run.Text) {
+			// A code span's backticks sit in the source but not in the
+			// rendered run, so source offsets past it name other words.
+			if hasInlineCode(m.Inlines(run.Leaf)) {
+				if text := m.RunText(run, from, to); text != "" {
+					parts = append(parts, text)
+				}
+				continue
+			}
 			chunk = partialSourceChunk(chunk, run, from, to)
 		}
 		if chunk != "" {
@@ -80,6 +90,16 @@ func (s Selection) MarkdownOf(m *doc.Model) string {
 		}
 	}
 	return strings.Join(parts, "\n")
+}
+
+// hasInlineCode reports whether a block's inlines draw a code chip.
+func hasInlineCode(in []parser.Inline) bool {
+	for _, n := range in {
+		if n.Kind == parser.Code {
+			return true
+		}
+	}
+	return false
 }
 
 // sourceChunk returns a block's source text, the bytes Start..End of
