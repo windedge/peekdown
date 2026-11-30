@@ -1655,11 +1655,12 @@ func (st *State) spans(c *ui.Context, m *doc.Model, i int, s style) []ui.Span {
 // piece is a run of a block's text that shares a link destination: one
 // link's words, or the prose between links. The render builds each link as
 // an inline element of its own, so the engine lays its words out and the
-// pointer takes the hand over them, and each piece's spans are recolored
-// where the selection and the matches cut its text.
+// pointer takes the hand over them. The overlays name runes of the whole
+// leaf; a piece keeps its share of them for its own text element.
 type piece struct {
-	dest  string
-	spans []ui.Span
+	dest     string
+	spans    []ui.Span
+	segments []segment
 }
 
 // pieces walks block i's inlines into pieces. The spans of a piece's text
@@ -1719,8 +1720,10 @@ func (st *State) pieces(c *ui.Context, m *doc.Model, i int, s style) []piece {
 		for _, r := range runs[k:j] {
 			spans = append(spans, r.span)
 		}
-		spans = st.overlayRun(c, leaf, base+runs[k].at, spans)
-		out = append(out, piece{dest: runs[k].dest, spans: spans})
+		segs := st.overlayRun(c, leaf, base+runs[k].at, spans)
+		tintChipSpans(c, spans, segs)
+		out = append(out, piece{dest: runs[k].dest, spans: spans,
+			segments: localSegments(segs, runs[k].at, runeLen(joinSpans(spans)))})
 		k = j
 	}
 	return out
@@ -1738,6 +1741,80 @@ type hitText struct {
 	h     *ui.Handle
 }
 
+// spanStamp is the cheap identity of a shaped span set: its length and
+// first and last spans. The overlay no longer splits spans, so a stamp
+// mismatch means the text or style really changed, not merely that a
+// frame rebuilt the slice.
+type spanStamp struct {
+	n     int
+	first ui.Span
+	last  ui.Span
+}
+
+func stampOf(spans []ui.Span) spanStamp {
+	if len(spans) == 0 {
+		return spanStamp{}
+	}
+	return spanStamp{n: len(spans), first: spans[0], last: spans[len(spans)-1]}
+}
+
+// highlightDraw paints the selection and search rectangles a text layout
+// found for its rune ranges, before the element's glyphs. The text keeps
+// its own spans, so a chip's padding is charged only once and the line
+// cannot shift while the selection crosses it.
+func (st *State) highlightDraw(leaf int, spans []ui.Span, font ui.Font, align ui.Align, segs []segment, dx, dy float32) func(*ui.Painter, ui.Rect) {
+	if len(segs) == 0 {
+		return nil
+	}
+	text := joinSpans(spans)
+	return func(p *ui.Painter, r ui.Rect) {
+		if r.W <= 0 || r.H <= 0 {
+			return
+		}
+		size := font.Size
+		if size <= 0 {
+			size = st.bodySize()
+		}
+		layout := st.layoutWith(leaf, text, spans, font, r.W, size, align)
+		if layout == nil {
+			return
+		}
+		t := p.Theme()
+		chips := chipRanges(spans)
+		for _, s := range segs {
+			_, bg := s.color(t)
+			if bg.A == 0 {
+				continue
+			}
+			paint := func(from, to int) {
+				if from >= to {
+					return
+				}
+				rangeRunes := ui.TextInputRange{Start: utf16Units(text, from), End: utf16Units(text, to)}
+				for _, q := range layout.SelectionRects(rangeRunes) {
+					if q.W <= 0 || q.H <= 0 {
+						continue
+					}
+					p.Fill(ui.Rect{X: r.X + q.X + dx, Y: r.Y + q.Y + dy, W: q.W, H: q.H}, bg, 3)
+				}
+			}
+			// A tinted chip paints its own ground above this callback, so
+			// painting under it again would darken it twice.
+			at := s.from
+			for _, chip := range chips {
+				if chip.to <= at || chip.from >= s.to {
+					continue
+				}
+				if chip.from > at {
+					paint(at, min(chip.from, s.to))
+				}
+				at = max(at, chip.to)
+			}
+			paint(at, s.to)
+		}
+	}
+}
+
 // linkText builds block i's text as one element: its prose as spans, and
 // each link as an inline element of its own, which the engine lays into
 // the paragraph, hits over the words' own boxes and gives the hand cursor.
@@ -1746,11 +1823,18 @@ type hitText struct {
 // without a link stays the plain spans it always was.
 func (st *State) linkText(c *ui.Context, i int, pieces []piece, font ui.Font, align ui.Align) ui.Element {
 	spans := make([]ui.Span, 0, len(pieces))
+	var segs []segment
 	linked := false
+	at := 0
 	for _, p := range pieces {
 		spans = append(spans, p.spans...)
+		for _, s := range p.segments {
+			segs = append(segs, segment{at + s.from, at + s.to, s.kind})
+		}
+		at += runeLen(joinSpans(p.spans))
 		linked = linked || p.dest != ""
 	}
+	draw := st.highlightDraw(i, spans, font, align, segs, 0, 0)
 	if st.linkParaHandles == nil {
 		st.linkParaHandles = map[leafKey]*ui.Handle{}
 	}
@@ -1774,11 +1858,20 @@ func (st *State) linkText(c *ui.Context, i int, pieces []piece, font ui.Font, al
 	if st.rowBlock >= 0 {
 		st.rowLeaves[st.rowBlock] = append(st.rowLeaves[st.rowBlock], i)
 	}
+	var title ui.Element
 	if !linked {
-		return withFont(ui.RichText(c, spans...), font).Bind(paraHandle)
+		title = withFont(ui.RichText(c, spans...), font)
+	} else {
+		title = withFont(ui.RichText(c), font)
+	}
+	if draw != nil {
+		title.Draw(draw)
+	}
+	title = title.Bind(paraHandle)
+	if !linked {
+		return title
 	}
 	rec := linkPara{block: i, spans: spans, text: joinSpans(spans), font: font, align: align, h: paraHandle}
-	title := withFont(ui.RichText(c), font).Bind(rec.h)
 	at, seg := 0, 0
 	title.Children(func() {
 		for _, p := range pieces {
@@ -1940,26 +2033,23 @@ func walkRange(in []parser.Inline, from, to int, s runStyle, fn func(text string
 	}
 }
 
-// overlay splits a block's spans where the selection and the matches cut
-// its text, coloring the covered runs. The block i handed in is the leaf
-// the row draws, often a cell or a quote's paragraph; its run and the
-// leaf's offset in it come from the run table.
-func (st *State) overlay(c *ui.Context, m *doc.Model, i int, spans []ui.Span) []ui.Span {
+// overlaySegments names the runes the selection and the matches cover
+// in block i's run, for tests that check the highlights of a leaf.
+func (st *State) overlaySegments(c *ui.Context, m *doc.Model, i int, spans []ui.Span) []segment {
 	leaf, off := runBase(m, i)
 	return st.overlayRun(c, leaf, off, spans)
 }
 
-// overlayRun recolors spans where the selection and the matches cut the
-// run of top-level block leaf at rune offset off, which a nested piece
-// that draws one slice of the run carries in as its own offset.
-func (st *State) overlayRun(c *ui.Context, leaf, off int, spans []ui.Span) []ui.Span {
+// overlayRun returns the runes of the run of top-level block leaf, at
+// rune offset off for a nested piece, covered by the selection and the
+// matches. It leaves the spans alone: the text element paints these
+// ranges as rectangles under its glyphs.
+func (st *State) overlayRun(c *ui.Context, leaf, off int, spans []ui.Span) []segment {
 	var cuts []cut
 	if st.Selection.set {
 		start, end := st.Selection.start, st.Selection.end
-		// A leaf between the endpoints is wholly selected: its cut spans
-		// the leaf's whole text, which splitSpans clamps to the leaf's
-		// ends. Only the endpoint leaves cut at their endpoint's offset.
-		// Offsets shift by off first, per-leaf as before.
+		// A leaf between the endpoints is wholly selected; only the
+		// endpoint leaves cut at their endpoint's offset.
 		if start.Block <= leaf && leaf <= end.Block && start.Before(end) {
 			from, to := 0, math.MaxInt
 			if leaf == start.Block {
@@ -1982,10 +2072,10 @@ func (st *State) overlayRun(c *ui.Context, leaf, off int, spans []ui.Span) []ui.
 		cuts = append(cuts, cut{match.Start, match.End, kind})
 	}
 	if len(cuts) == 0 {
-		return spans
+		return nil
 	}
-	// Shift the run coordinates into the leaf's; splitSpans clamps a
-	// cut that reaches past the leaf's ends to them.
+	// Shift the run coordinates into the leaf's; mergeCuts clips what
+	// reaches past either end of the text the element drew.
 	shifted := cuts[:0]
 	for _, c := range cuts {
 		c.from -= off
@@ -1995,9 +2085,71 @@ func (st *State) overlayRun(c *ui.Context, leaf, off int, spans []ui.Span) []ui.
 		}
 	}
 	if len(shifted) == 0 {
-		return spans
+		return nil
 	}
-	return splitSpans(spans, shifted, c.Theme())
+	return mergeCuts(shifted, runeLen(joinSpans(spans)))
+}
+
+// tintChipSpans gives a covered chip the ground of the overlay above it.
+// The chip stays one span: splitting it would charge its padding twice and
+// move the line when the selection crosses it.
+func tintChipSpans(c *ui.Context, spans []ui.Span, segs []segment) {
+	at := 0
+	for i := range spans {
+		sp := &spans[i]
+		if sp.Background != (ui.Color{}) {
+			if kind, ok := coveringKind(segs, at, at+runeLen(sp.Text)); ok {
+				_, sp.Background = segment{kind: kind}.color(c.Theme())
+			}
+		}
+		at += runeLen(sp.Text)
+	}
+}
+
+// coveringKind picks the overlay with the highest priority that touches a
+// range, so the current match wins over the selection, which wins over a
+// plain match.
+func coveringKind(segs []segment, from, to int) (cutKind, bool) {
+	var kind cutKind
+	found := false
+	for _, s := range segs {
+		if s.from < to && s.to > from && (!found || cutPriority(s.kind) > cutPriority(kind)) {
+			kind, found = s.kind, true
+		}
+	}
+	return kind, found
+}
+
+// spanRange is a run of a text element's runes.
+type spanRange struct{ from, to int }
+
+// chipRanges names the runes whose background the spans paint themselves,
+// so the highlight callback does not fill the same ground twice.
+func chipRanges(spans []ui.Span) []spanRange {
+	var out []spanRange
+	at := 0
+	for _, sp := range spans {
+		if sp.Background != (ui.Color{}) && sp.Text != "" {
+			out = append(out, spanRange{at, at + runeLen(sp.Text)})
+		}
+		at += runeLen(sp.Text)
+	}
+	return out
+}
+
+// localSegments shifts a leaf's segments into one piece's runes.
+func localSegments(segs []segment, at, total int) []segment {
+	if len(segs) == 0 {
+		return nil
+	}
+	out := make([]segment, 0, len(segs))
+	for _, s := range segs {
+		from, to := max(s.from-at, 0), min(s.to-at, total)
+		if from < to {
+			out = append(out, segment{from, to, s.kind})
+		}
+	}
+	return out
 }
 
 // cut is a run of a block's text to color.
@@ -2013,72 +2165,6 @@ const (
 	cutMatch
 	cutCurrent
 )
-
-// splitSpans recolors the spans where the cuts are. The spans' texts joined
-// are the block's text, so cuts address runes of that joined text. Its
-// spans carry no per-span TextColor: a color set on the element would
-// not move with the recolored pieces.
-func splitSpans(spans []ui.Span, cuts []cut, t *ui.Theme) []ui.Span {
-	if len(spans) == 0 {
-		return spans
-	}
-	// Flatten to one text with a style per span boundary, then re-emit.
-	type piece struct {
-		sp    ui.Span
-		runes []rune
-	}
-	pieces := make([]piece, 0, len(spans))
-	at := 0
-	bounds := []int{0}
-	for _, sp := range spans {
-		r := []rune(sp.Text)
-		pieces = append(pieces, piece{sp, r})
-		at += len(r)
-		bounds = append(bounds, at)
-	}
-	total := at
-	out := make([]ui.Span, 0, len(spans)+len(cuts)*2)
-	for _, c := range cuts {
-		if c.from < 0 {
-			c.from = 0
-		}
-		if c.to > total {
-			c.to = total
-		}
-		if c.from >= c.to {
-			continue
-		}
-	}
-	segments := mergeCuts(cuts, total)
-	for pi, p := range pieces {
-		from, to := bounds[pi], bounds[pi+1]
-		for start := from; start < to; {
-			end := to
-			color := p.sp.Color
-			background := ui.Color{}
-			for _, seg := range segments {
-				if seg.to <= start || seg.from >= to {
-					continue
-				}
-				if seg.from > start {
-					end = min(end, seg.from)
-					break
-				}
-				end = min(end, seg.to)
-				color, background = seg.color(t)
-				break
-			}
-			sp := p.sp
-			sp.Text = string(p.runes[start-from : end-from])
-			if background != (ui.Color{}) {
-				sp.Color, sp.Background, sp.Radius = color, background, 3
-			}
-			out = append(out, sp)
-			start = end
-		}
-	}
-	return out
-}
 
 // segment is a colored run of the block's text.
 type segment struct {
@@ -2293,9 +2379,13 @@ func (st *State) monoBox(c *ui.Context, i, off int, spans []ui.Span) {
 		spans = append(spans, ui.Span{Text: " "})
 	}
 	tk := st.tokens(c)
-	spans = st.overlayRun(c, i, off, spans)
-	ui.RichText(c, spans...).Font(tk.monoFamily()).FontSize(tk.monoSize).
+	segs := localSegments(st.overlayRun(c, i, off, spans), off, runeLen(joinSpans(spans)))
+	font := ui.Font{Family: tk.monoFamily(), Size: tk.monoSize}
+	el := ui.RichText(c, spans...).Font(tk.monoFamily()).FontSize(tk.monoSize).
 		MinWidth(0).NoWrap().Shrink(0)
+	if draw := st.highlightDraw(i, spans, font, ui.Start, segs, 0, 0); draw != nil {
+		el.Draw(draw)
+	}
 }
 
 // copyFeedback is how long a code block's copy button shows that it
@@ -2773,6 +2863,7 @@ type layoutKey struct {
 type textLayout struct {
 	layout *ui.TextLayout
 	width  float32
+	stamp  spanStamp
 }
 
 // runText returns the text of top-level block i as the run table holds
@@ -2784,11 +2875,21 @@ func runText(m *doc.Model, block int) string {
 	return m.Plain(block)
 }
 
-// layout shapes a drawn leaf at its box's width and alignment, caching
-// by leaf, width, size and alignment. The spans the frame drew keep every
-// rune after an inline code chip where the glyphs actually are. A leaf
+// layout shapes a drawn leaf at its box's width and alignment. A leaf
 // without spans falls back to the run's plain text after a reload.
 func (st *State) layout(block int, text string, width, size float32, align ui.Align) *ui.TextLayout {
+	var spans []ui.Span
+	var font ui.Font
+	if hit, ok := st.hitTexts[block]; ok {
+		spans, font = hit.spans, hit.font
+	}
+	return st.layoutWith(block, text, spans, font, width, size, align)
+}
+
+// layoutWith caches a shaped leaf only for the span set it was shaped
+// from: the hit path and the overlay's rectangles must read the same
+// geometry, even if an earlier frame drew different spans at this key.
+func (st *State) layoutWith(block int, text string, spans []ui.Span, font ui.Font, width, size float32, align ui.Align) *ui.TextLayout {
 	// The width a row can reach depends on the window and the reading
 	// column's cap; a font change reshapes at new metrics. The mono font
 	// and the chip's metrics move the runes too, so they ride the key.
@@ -2806,16 +2907,17 @@ func (st *State) layout(block int, text string, width, size float32, align ui.Al
 		st.layouts, st.layoutsKey = map[layoutKey]*textLayout{}, layoutsKey
 	}
 	key := layoutKey{block: block, width: width, size: size, align: align}
-	if entry := st.layouts[key]; entry != nil && entry.width == width {
+	stamp := stampOf(spans)
+	if entry := st.layouts[key]; entry != nil && entry.width == width && entry.stamp == stamp {
 		return entry.layout
 	}
 	var layout *ui.TextLayout
-	if hit, ok := st.hitTexts[block]; ok {
-		layout = ui.ShapeRichTextWith(hit.spans, hit.font, ui.TextShape{Width: width, Align: align})
+	if len(spans) > 0 {
+		layout = ui.ShapeRichTextWith(spans, font, ui.TextShape{Width: width, Align: align})
 	} else {
 		layout = ui.ShapeText(text, ui.Font{Size: size}, width)
 	}
-	st.layouts[key] = &textLayout{layout: layout, width: width}
+	st.layouts[key] = &textLayout{layout: layout, width: width, stamp: stamp}
 	return layout
 }
 
@@ -2908,8 +3010,13 @@ func (st *State) htmlNode(c *ui.Context, m *doc.Model, i int, n htmlx.Node, off 
 		for _, seg := range n.Segs {
 			spans = append(spans, st.htmlSeg(c, seg, n.Level))
 		}
-		spans = st.overlayRun(c, i, off, spans)
+		overlay := st.overlayRun(c, i, off, spans)
+		tintChipSpans(c, spans, overlay)
+		segs := localSegments(overlay, off, runeLen(joinSpans(spans)))
 		el := ui.RichText(c, spans...).AlignSelf(ui.Stretch).MinWidth(0).PaddingY(4)
+		if draw := st.highlightDraw(i, spans, ui.Font{Size: tk.body}, ui.Start, segs, 0, 4); draw != nil {
+			el.Draw(draw)
+		}
 		if n.Level > 0 {
 			el.Role(ui.RoleHeading).Level(n.Level)
 		}
@@ -2917,8 +3024,13 @@ func (st *State) htmlNode(c *ui.Context, m *doc.Model, i int, n htmlx.Node, off 
 		// A pre shares the code block's panel, mono size and wrapping.
 		box := ui.Column(c).Background(tk.panel).Radius(tk.radius).Padding(codeBlockPadding).MinWidth(0)
 		box.Children(func() {
-			spans := st.overlayRun(c, i, off, []ui.Span{{Text: n.Text}})
-			ui.RichText(c, spans...).Font(tk.monoFamily()).FontSize(tk.monoSize).MinWidth(0)
+			spans := []ui.Span{{Text: n.Text}}
+			segs := localSegments(st.overlayRun(c, i, off, spans), off, runeLen(n.Text))
+			font := ui.Font{Family: tk.monoFamily(), Size: tk.monoSize}
+			el := ui.RichText(c, spans...).Font(tk.monoFamily()).FontSize(tk.monoSize).MinWidth(0)
+			if draw := st.highlightDraw(i, spans, font, ui.Start, segs, 0, 0); draw != nil {
+				el.Draw(draw)
+			}
 		})
 	case htmlx.Rule:
 		ui.Box(c).Height(2).Background(tk.border).AlignSelf(ui.Stretch)
@@ -2992,13 +3104,17 @@ func (st *State) htmlTable(c *ui.Context, i int, n htmlx.Node, off int) {
 					if head {
 						weight = 600
 					}
-					spans := st.overlayRun(c, i, at, []ui.Span{{Text: cell, Size: tk.tableSize(), Weight: weight}})
+					spans := []ui.Span{{Text: cell, Size: tk.tableSize(), Weight: weight}}
+					segs := localSegments(st.overlayRun(c, i, at, spans), at, runeLen(cell))
 					box := ui.Box(c).Grow(1).Padding(6, 10).AlignSelf(ui.Stretch)
 					if k < len(row)-1 {
 						box.BorderWidth(0, 1, 0, 0).BorderColor(tk.border)
 					}
 					box.Children(func() {
-						ui.RichText(c, spans...).FontSize(tk.tableSize())
+						el := ui.RichText(c, spans...).FontSize(tk.tableSize())
+						if draw := st.highlightDraw(i, spans, ui.Font{Size: tk.tableSize()}, ui.Start, segs, 0, 0); draw != nil {
+							el.Draw(draw)
+						}
 					})
 					cellOff += runeLen(cell) + 1
 				}

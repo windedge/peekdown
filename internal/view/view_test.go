@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui/markdown/parser"
 
 	"github.com/windedge/peekdown/internal/doc"
+	"github.com/windedge/peekdown/internal/selection"
 )
 
 const sample = `# Title
@@ -268,30 +269,43 @@ func TestAnchorOfModel(t *testing.T) {
 	}
 }
 
-func TestSplitSpansKeepsStyle(t *testing.T) {
-	spans := []ui.Span{
-		{Text: "Big ", Size: 28, Weight: 700},
-		{Text: "and bold", Size: 28, Weight: 700},
+// TestSelectionLeavesSpansWhole pins the fix: a selection crossing a
+// chip must not duplicate the chip's padding by splitting its span.
+func TestSelectionLeavesSpansWhole(t *testing.T) {
+	m := doc.New("before `code` after\n")
+	block := m.Blocks()[0].Index
+	var st State
+	var plain, selected []ui.Span
+	var segs []segment
+	var theme *ui.Theme
+	_ = ui.NewTester(func(c *ui.Context) {
+		c.DisableAnimations()
+		theme = c.Theme()
+		tk := st.tokens(c)
+		s := style{size: tk.body, weight: 400, color: tk.text}
+		plain = st.spans(c, m, block, s)
+		st.SetSelection(selection.Point{Block: block, Offset: 7}, selection.Point{Block: block, Offset: 9})
+		selected = st.spans(c, m, block, s)
+		segs = st.overlaySegments(c, m, block, selected)
+	}, 600, 300)
+	if len(selected) != len(plain) {
+		t.Fatalf("selected spans %v, want the untouched %v", selected, plain)
 	}
-	theme := ui.LightTheme()
-	out := splitSpans(spans, []cut{{0, 2, cutSelection}}, theme)
-	if len(out) <= len(spans) {
-		t.Fatalf("%d spans after the cut, want more than %d", len(out), len(spans))
-	}
-	if out[0].Background != theme.Selection {
-		t.Fatalf("first span's background %v, want the selection's %v", out[0].Background, theme.Selection)
-	}
-	for i, sp := range out {
-		if sp.Weight != 700 || sp.Size != 28 {
-			t.Fatalf("span %d (%q): Weight %d, Size %v", i, sp.Text, sp.Weight, sp.Size)
+	for i := range plain {
+		want, got := plain[i], selected[i]
+		want.Background, got.Background = ui.Color{}, ui.Color{}
+		if got != want {
+			t.Fatalf("span %d changed: %v, want %v", i, got, want)
 		}
 	}
-	var text strings.Builder
-	for _, sp := range out {
-		text.WriteString(sp.Text)
+	if len(segs) != 1 || segs[0] != (segment{7, 9, cutSelection}) {
+		t.Fatalf("selection segments %v, want 7..9", segs)
 	}
-	if text.String() != "Big and bold" {
-		t.Fatalf("texts %q", text.String())
+	if plain[1].Background != codePanelBackground(theme) {
+		t.Fatalf("unselected chip ground %v, want %v", plain[1].Background, codePanelBackground(theme))
+	}
+	if selected[1].Background != theme.Selection {
+		t.Fatalf("selected chip ground %v, want the selection %v", selected[1].Background, theme.Selection)
 	}
 }
 
@@ -452,6 +466,30 @@ func TestAnchorScrollRequestBeforeLayout(t *testing.T) {
 	_ = tt
 	if state.Anchor != "bottom" {
 		t.Fatal("anchor consumed")
+	}
+}
+
+// TestLayoutCacheChecksSpans keeps the hit cache honest when two leaves
+// land on the same key with different spans: the hit must read the text
+// the frame drew, not the first layout that happened to use that key.
+func TestLayoutCacheChecksSpans(t *testing.T) {
+	var st State
+	first := []ui.Span{{Text: "one", Size: 16}, {Text: "two", Size: 16}}
+	second := []ui.Span{{Text: "one two", Size: 16}}
+	l1 := st.layoutWith(3, "one two", first, ui.Font{Size: 16}, 200, 16, ui.Start)
+	key := layoutKey{block: 3, width: 200, size: 16, align: ui.Start}
+	if entry := st.layouts[key]; entry == nil || entry.stamp != stampOf(first) {
+		t.Fatalf("cache entry after first shape: %+v", st.layouts[key])
+	}
+	l2 := st.layoutWith(3, "one two", second, ui.Font{Size: 16}, 200, 16, ui.Start)
+	if l1 == l2 {
+		t.Fatal("a different span set reused the old layout")
+	}
+	if entry := st.layouts[key]; entry == nil || entry.stamp != stampOf(second) {
+		t.Fatalf("cache entry after second shape: %+v", st.layouts[key])
+	}
+	if l3 := st.layoutWith(3, "one two", second, ui.Font{Size: 16}, 200, 16, ui.Start); l3 != l2 {
+		t.Fatal("an unchanged span set reshaped instead of reusing its layout")
 	}
 }
 

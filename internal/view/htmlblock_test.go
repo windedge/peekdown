@@ -95,8 +95,8 @@ func TestHTMLBlockRendersSemantics(t *testing.T) {
 
 // TestHTMLBlockSearchHighlight checks a hit inside the block lights up:
 // the run table holds the visible text, so the model's search finds it
-// there, and overlayRun cuts the paragraph's spans at the match with the
-// match's background over the covered runes.
+// there, and overlayRun names the match's runes for the text element to
+// draw under its glyphs.
 func TestHTMLBlockSearchHighlight(t *testing.T) {
 	m := doc.New("<div>\n<p>Alpha searchable</p>\n</div>")
 	m.SetSearch("search", doc.SearchOptions{})
@@ -107,13 +107,13 @@ func TestHTMLBlockSearchHighlight(t *testing.T) {
 	var state State
 	state.Matches = m.Matches
 	state.Current = -1 // a plain match, not the current one
-	var out []ui.Span
+	var out []segment
 	var focus ui.Color
 	tt := ui.NewTester(func(c *ui.Context) {
 		c.DisableAnimations()
 		focus = c.Theme().Focus
 		// The paragraph's spans as htmlNode builds them, before the
-		// overlay, then cut at the match.
+		// overlay, and the match's runes in those spans.
 		nodes := htmlx.Parse(m.Lines(blocks[0].Index))
 		var spans []ui.Span
 		for _, seg := range nodes[0].Segs {
@@ -122,20 +122,13 @@ func TestHTMLBlockSearchHighlight(t *testing.T) {
 		out = state.overlayRun(c, blocks[0].Index, 0, spans)
 	}, 400, 300)
 	tt.Frame()
-	if len(out) <= 1 {
-		t.Fatalf("%d spans after the cut, want the match's piece split out", len(out))
+	match := m.Matches[0]
+	want := segment{match.Start, match.End, cutMatch}
+	if len(out) != 1 || out[0] != want {
+		t.Fatalf("highlight segments %v, want %v", out, want)
 	}
-	var covered bool
-	for _, sp := range out {
-		if sp.Background != (ui.Color{}) && sp.Text == "search" {
-			covered = true
-			if sp.Background != focus {
-				t.Fatalf("match's background %v, want the theme's focus %v", sp.Background, focus)
-			}
-		}
-	}
-	if !covered {
-		t.Fatalf("spans %v: no piece carries the match's background", out)
+	if _, bg := want.color(ui.LightTheme()); bg != focus {
+		t.Fatalf("match's background %v, want the theme's focus %v", bg, focus)
 	}
 }
 
@@ -221,14 +214,11 @@ func TestHTMLBlockSearchHighlightInQuote(t *testing.T) {
 	if leaf != quote || hbase != 7 {
 		t.Fatalf("runBase(%d) = %d, %d, want the quote %d at 7", html, leaf, hbase, quote)
 	}
-	// The paragraph's spans as htmlNode builds them, cut at the match
-	// through that base: the highlight lands on "search", not shifted
-	// into the text.
-	var out []ui.Span
-	var focus ui.Color
+	// The paragraph's spans as htmlNode builds them, with the match
+	// shifted by the node's base in the quote's run.
+	var out []segment
 	tt := ui.NewTester(func(c *ui.Context) {
 		c.DisableAnimations()
-		focus = c.Theme().Focus
 		nodes := htmlx.Parse(m.Lines(html))
 		var spans []ui.Span
 		for _, seg := range nodes[0].Segs {
@@ -237,16 +227,8 @@ func TestHTMLBlockSearchHighlightInQuote(t *testing.T) {
 		out = state.overlayRun(c, leaf, hbase, spans)
 	}, 400, 300)
 	tt.Frame()
-	var covered bool
-	for _, sp := range out {
-		if sp.Background != (ui.Color{}) && sp.Text == "search" {
-			covered = true
-			if sp.Background != focus {
-				t.Fatalf("match's background %v, want the theme's focus %v", sp.Background, focus)
-			}
-		}
-	}
-	if !covered {
-		t.Fatalf("spans %v: no piece carries the match's background at base %d", out, hbase)
+	want := segment{match.Start - hbase, match.End - hbase, cutMatch}
+	if len(out) != 1 || out[0] != want {
+		t.Fatalf("highlight segments %v, want %v at base %d", out, want, hbase)
 	}
 }

@@ -113,17 +113,13 @@ func TestFootnoteDefinitionRendersNoteAndHighlights(t *testing.T) {
 	}
 	st.Matches = []Match{{Block: def, Start: 4, End: 13}}
 	st.Current = 0
-	var highlighted int
+	var segs []segment
 	_ = ui.NewTester(func(c *ui.Context) {
 		c.DisableAnimations()
-		spans := st.overlayRun(c, def, 0, []ui.Span{{Text: m.RunOf(def).Text}})
-		for _, sp := range spans {
-			if sp.Background != (ui.Color{}) {
-				highlighted++
-			}
-		}
+		segs = st.overlayRun(c, def, 0, []ui.Span{{Text: m.RunOf(def).Text}})
 	}, 400, 300)
-	if highlighted != 1 {
-		t.Fatalf("%d highlighted spans over run %q, want 1", highlighted, m.RunOf(def).Text)
+	want := []segment{{4, 13, cutCurrent}}
+	if len(segs) != len(want) || segs[0] != want[0] {
+		t.Fatalf("highlight segments %v over run %q, want %v", segs, m.RunOf(def).Text, want)
 	}
 }
