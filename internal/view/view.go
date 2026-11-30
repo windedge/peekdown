@@ -195,11 +195,11 @@ type State struct {
 	copyHandles map[int]*ui.Handle
 
 	// linkParaHandles and linkSegHandles keep the handles linkText binds,
-	// keyed by block (and by link index within it): mygo registers every
-	// fresh handle in a refs slice it clears only on close, and walking
-	// that slice on each pass slows long sessions down.
-	linkParaHandles map[int]*ui.Handle
-	linkSegHandles  map[int][]*ui.Handle
+	// keyed by the rendered leaf and its row: mygo registers every fresh
+	// handle in a refs slice it clears only on close, and walking that
+	// slice on each pass slows long sessions down.
+	linkParaHandles map[leafKey]*ui.Handle
+	linkSegHandles  map[leafKey][]*ui.Handle
 
 	// linkParas are the text elements the last built frame drew links in,
 	// one per visible block that holds one, and linkRects the boxes those
@@ -254,9 +254,16 @@ type State struct {
 	layouts    map[layoutKey]*textLayout
 	layoutsKey string
 	// hitTexts are the spans and font the last frame actually drew for a
-	// block. The pointer runs outside the build, where there is no theme
-	// to rebuild them from, so the render records them for the hit.
+	// leaf block. The pointer runs outside the build, where there is no
+	// theme to rebuild them from, so the render records them for the hit.
 	hitTexts map[int]hitText
+	// rowLeaves lists the leaves a row drew, in reading order: a list,
+	// quote or table spans many leaves, whose boxes the hit has to walk.
+	// rowBlock is the outermost block being built, which linkText records
+	// on each leaf; renderDepth says whether Render is inside one.
+	rowLeaves   map[int][]int
+	rowBlock    int
+	renderDepth int
 	// layoutRoom is the last build's reading-column width: a pointer hit
 	// runs outside the build, where the context has no size to measure.
 	layoutRoom float32
@@ -573,10 +580,10 @@ func (st *State) Handler(m *doc.Model) func(ui.InputEvent) bool {
 // invalidateStale drops the caches and the selection when the model was
 // scanned again: block indices keep their meaning but name other text, so
 // the old selection points nowhere and the shaped text lies about the new
-// one. The version covers every Set and every fresh parse. Link and row
-// handles are keyed by block too, so a new document must not inherit ones
-// bound to the old block's text. mygo's refState.element pins the subtree a
-// handle last bound, so keeping a stale handle keeps that frame's render.
+// one. The version covers every Set and every fresh parse. The row handles
+// go to staleRows for the press that saw the change; leaf handles stay,
+// since mygo never drops a registered handle and rebinding one by its
+// leaf index is cheaper than adding a fresh one on every reload.
 func (st *State) invalidateStale(m *doc.Model) {
 	if v := m.Version(); v != st.docVersion {
 		st.layouts = nil
@@ -588,7 +595,6 @@ func (st *State) invalidateStale(m *doc.Model) {
 		st.Matches = nil
 		st.Current = -1
 		st.copyHandles = nil
-		st.linkParaHandles = nil
 		st.linkSegHandles = nil
 		st.linkParas = st.linkParas[:0]
 		st.docVersion = v
@@ -652,6 +658,12 @@ type linkRect struct {
 	y0, y1 float32
 }
 
+// leafKey identifies one drawn leaf in one row: a table slice repeats
+// the header's cells in another row, so the leaf alone is not enough.
+type leafKey struct {
+	top, leaf int
+}
+
 // linkPara is one text element the frame built over a block that holds
 // links: the spans the element laid out, the font and the element's own
 // handle, whose box the shaped boxes sit at, and each link's rune range in
@@ -661,6 +673,7 @@ type linkPara struct {
 	spans []ui.Span
 	text  string
 	font  ui.Font
+	align ui.Align
 	h     *ui.Handle
 	segs  []linkSeg
 }
@@ -714,7 +727,7 @@ func (st *State) linkRectsOf() []linkRect {
 			continue
 		}
 		text := p.text
-		layout := ui.ShapeRichText(p.spans, p.font, box.W)
+		layout := ui.ShapeRichTextWith(p.spans, p.font, ui.TextShape{Width: box.W, Align: p.align})
 		if layout == nil {
 			continue
 		}
@@ -921,40 +934,90 @@ func (st *State) pointAt(m *doc.Model, ev ui.InputEvent, press bool) (selection.
 	}
 	for _, row := range rows {
 		if y < row.rect.Y+row.rect.H {
-			return debugPoint(selection.Point{Block: row.block, Offset: st.offsetAt(m, row.block, row.rect, listRect, x, y)}, true)
+			return debugPoint(selection.Point{Block: row.block, Offset: st.offsetAt(m, row.block, row.rect, x, y)}, true)
 		}
 	}
 	return debugPoint(selection.Point{Block: last.block, Offset: runeLen(runText(m, last.block))}, true)
 }
 
-// offsetAt returns the rune offset of the window point in a row's block:
-// the shaped run text maps the point into the text, past its ends to
-// them.
-func (st *State) offsetAt(m *doc.Model, block int, rect, listRect ui.Rect, x, y float32) int {
-	text := runText(m, block)
-	hit, shaped := st.hitTexts[block]
-	if shaped {
-		text = hit.text
+// offsetAt returns the rune offset of a window point in a row. A row may
+// draw several leaves, each in its own box past a marker, a quote bar or
+// a cell's padding: pick the leaf whose box is nearest in y, so a point
+// in a gap still lands on the line the reader aimed at, and shape that
+// leaf at the width and alignment the frame drew it with.
+func (st *State) offsetAt(m *doc.Model, block int, rect ui.Rect, x, y float32) int {
+	var leaf int
+	var hit hitText
+	var box ui.Rect
+	best := float32(0)
+	found, inside := false, false
+	for _, candidate := range st.rowLeaves[block] {
+		h, ok := st.hitTexts[candidate]
+		if !ok || h.h == nil {
+			continue
+		}
+		b := h.h.Bounds(st.ctx)
+		if b.W <= 0 || b.H <= 0 {
+			continue
+		}
+		d := max(b.Y-y, y-(b.Y+b.H), 0)
+		// Cells of one table row share their y: x decides which cell,
+		// with the nearest line only answering points between cells.
+		isInside := x >= b.X && x <= b.X+b.W
+		if !found || (isInside && !inside) || (isInside == inside && d < best) {
+			leaf, hit, box, best, found = candidate, h, b, d, true
+			inside = isInside
+		}
 	}
-	// The row pads the reading column on the right for the overlay
-	// scrollbar; the drawn text is shaped inside that padding.
-	width := rect.W - rowClearance
-	if width <= 0 {
-		width = 10000
+	// The press that sees a new document drops the old spans before the
+	// new frame is built. The old row's box still answers, so shape the
+	// new text plainly to refill the cache for that one event.
+	if !found {
+		width := rect.W - rowClearance
+		if width <= 0 {
+			width = 10000
+		}
+		size := st.bodySize()
+		if m.Block(block).Kind == parser.Heading {
+			size = headingSize(size, m.Block(block).Level)
+		}
+		text := runText(m, block)
+		layout := st.layout(block, text, width, size, ui.Start)
+		if layout == nil {
+			return 0
+		}
+		u16 := layout.IndexAt(ui.Point{X: x - rect.X, Y: y - rect.Y})
+		base := 0
+		if run, at := m.RunAt(block); run != nil {
+			base = at
+		}
+		return base + runeOffset(text, u16)
 	}
 	// A heading shapes at its level's size, the body at its setting;
 	// rows move between the two as the document edits, so the size rides
 	// the key.
 	size := st.bodySize()
-	if m.Block(block).Kind == parser.Heading {
-		size = headingSize(st.bodySize(), m.Block(block).Level)
+	if m.Block(leaf).Kind == parser.Heading {
+		size = headingSize(st.bodySize(), m.Block(leaf).Level)
 	}
-	layout := st.layout(block, text, width, size)
+	layout := st.layout(leaf, hit.text, box.W, size, hit.align)
 	if layout == nil {
 		return 0
 	}
-	u16 := layout.IndexAt(ui.Point{X: x - rect.X, Y: y - rect.Y})
-	return runeOffset(text, u16)
+	// A point exactly on a caret's edge can snap to the glyph before it;
+	// half a DIP into the glyph picks the boundary the reader pointed at.
+	px := min(max(x+0.5, box.X), box.X+box.W)
+	py := min(max(y, box.Y), box.Y+box.H)
+	u16 := layout.IndexAt(ui.Point{X: px - box.X, Y: py - box.Y})
+	base := 0
+	if run, at := m.RunAt(leaf); run != nil {
+		base = at
+	} else if m.RunOf(leaf) == nil {
+		// A top-level paragraph owns a run but has no leafRun entry;
+		// its text starts the run, so the offset needs no base.
+		return 0
+	}
+	return base + runeOffset(hit.text, u16)
 }
 
 // runeOffset converts a UTF-16 offset in text to a rune offset, which is
@@ -1003,6 +1066,8 @@ func ScrollView(c *ui.Context, m *doc.Model, st *State) {
 	// has finished reading the previous frame's rows by now.
 	st.linkParas = st.linkParas[:0]
 	st.hitTexts = nil
+	st.rowLeaves = nil
+	st.rowBlock = -1
 	st.staleRows = nil
 	// The glide writes the offset before the list is built, so its
 	// TrackScroll takes the new place in this frame: a write after the list
@@ -1248,6 +1313,20 @@ type anchorIndex interface {
 
 // Render builds the row of top-level block i.
 func Render(c *ui.Context, m *doc.Model, st *State, i int) {
+	// A caller that builds its own list renders top-level blocks here
+	// without going through Row, and a split table repeats its header
+	// cells in several slices. The outermost block names the row for
+	// every leaf it draws; nested Render calls keep that name.
+	if st.renderDepth == 0 {
+		st.rowBlock = i
+	}
+	st.renderDepth++
+	defer func() {
+		st.renderDepth--
+		if st.renderDepth == 0 {
+			st.rowBlock = -1
+		}
+	}()
 	b := m.Block(i)
 	switch b.Kind {
 	case parser.Heading:
@@ -1555,7 +1634,7 @@ func (st *State) richParagraph(c *ui.Context, m *doc.Model, i int, s style, head
 		}
 		st.debugDetailLog("spans block=%d count=%d", i, count)
 	}
-	el := st.linkText(c, i, pieces, ui.Font{Family: tk.sans, Features: "tnum"}).
+	el := st.linkText(c, i, pieces, ui.Font{Family: tk.sans, Features: "tnum"}, ui.Start).
 		AlignSelf(ui.Stretch).MinWidth(0)
 	if heading {
 		el.Role(ui.RoleHeading).Level(m.Block(i).Level)
@@ -1647,11 +1726,16 @@ func (st *State) pieces(c *ui.Context, m *doc.Model, i int, s style) []piece {
 	return out
 }
 
-// hitText is the shaping input a frame handed to ui.RichText for one block.
+// hitText is the shaping input a frame handed to ui.RichText for one
+// leaf: top names the row holding it, and h is the leaf text element,
+// whose box carries the marker, padding and alignment offsets.
 type hitText struct {
 	spans []ui.Span
 	font  ui.Font
 	text  string
+	top   int
+	align ui.Align
+	h     *ui.Handle
 }
 
 // linkText builds block i's text as one element: its prose as spans, and
@@ -1660,29 +1744,40 @@ type hitText struct {
 // The element records what it laid out, which the hit shapes again the
 // same way to read the links' boxes out of the committed frame. A text
 // without a link stays the plain spans it always was.
-func (st *State) linkText(c *ui.Context, i int, pieces []piece, font ui.Font) ui.Element {
+func (st *State) linkText(c *ui.Context, i int, pieces []piece, font ui.Font, align ui.Align) ui.Element {
 	spans := make([]ui.Span, 0, len(pieces))
 	linked := false
 	for _, p := range pieces {
 		spans = append(spans, p.spans...)
 		linked = linked || p.dest != ""
 	}
+	if st.linkParaHandles == nil {
+		st.linkParaHandles = map[leafKey]*ui.Handle{}
+	}
+	// A split table repeats its header cells in several rows: the same
+	// leaf needs one handle per row, since mygo forbids binding one to
+	// two controls in a build.
+	key := leafKey{top: st.rowBlock, leaf: i}
+	paraHandle := st.linkParaHandles[key]
+	if paraHandle == nil {
+		paraHandle = &ui.Handle{}
+		st.linkParaHandles[key] = paraHandle
+	}
 	if st.hitTexts == nil {
 		st.hitTexts = map[int]hitText{}
 	}
-	st.hitTexts[i] = hitText{spans: spans, font: font, text: joinSpans(spans)}
+	st.hitTexts[i] = hitText{spans: spans, font: font, text: joinSpans(spans),
+		top: st.rowBlock, align: align, h: paraHandle}
+	if st.rowLeaves == nil {
+		st.rowLeaves = map[int][]int{}
+	}
+	if st.rowBlock >= 0 {
+		st.rowLeaves[st.rowBlock] = append(st.rowLeaves[st.rowBlock], i)
+	}
 	if !linked {
-		return withFont(ui.RichText(c, spans...), font)
+		return withFont(ui.RichText(c, spans...), font).Bind(paraHandle)
 	}
-	if st.linkParaHandles == nil {
-		st.linkParaHandles = map[int]*ui.Handle{}
-	}
-	paraHandle := st.linkParaHandles[i]
-	if paraHandle == nil {
-		paraHandle = &ui.Handle{}
-		st.linkParaHandles[i] = paraHandle
-	}
-	rec := linkPara{block: i, spans: spans, text: joinSpans(spans), font: font, h: paraHandle}
+	rec := linkPara{block: i, spans: spans, text: joinSpans(spans), font: font, align: align, h: paraHandle}
 	title := withFont(ui.RichText(c), font).Bind(rec.h)
 	at, seg := 0, 0
 	title.Children(func() {
@@ -1697,13 +1792,13 @@ func (st *State) linkText(c *ui.Context, i int, pieces []piece, font ui.Font) ui
 				continue
 			}
 			if st.linkSegHandles == nil {
-				st.linkSegHandles = map[int][]*ui.Handle{}
+				st.linkSegHandles = map[leafKey][]*ui.Handle{}
 			}
-			segs := st.linkSegHandles[i]
+			segs := st.linkSegHandles[key]
 			for len(segs) <= seg {
 				segs = append(segs, &ui.Handle{})
 			}
-			st.linkSegHandles[i] = segs
+			st.linkSegHandles[key] = segs
 			h := segs[seg]
 			seg++
 			ui.RichText(c, p.spans...).Cursor(ui.CursorPointer).Tooltip(linkTip(p.dest)).Bind(h)
@@ -2368,7 +2463,7 @@ func (st *State) table(c *ui.Context, m *doc.Model, i int) {
 					}
 					align := columnAlign(aligns, k)
 					box.Children(func() {
-						st.linkText(c, cell, pieces, ui.Font{Family: tk.sans, Size: tk.tableSize()}).
+						st.linkText(c, cell, pieces, ui.Font{Family: tk.sans, Size: tk.tableSize()}, align).
 							MinWidth(0).AlignSelf(ui.Stretch).TextAlign(align)
 					})
 				}
@@ -2542,7 +2637,7 @@ func (st *State) list(c *ui.Context, m *doc.Model, i int, b doc.Block, depth int
 							// must carry the body's size and family, or the
 							// item draws a size down from a paragraph's.
 							s := style{size: tk.body, weight: 400, color: tk.text}
-							st.linkText(c, j, st.pieces(c, m, j, s), ui.Font{Family: tk.sans})
+							st.linkText(c, j, st.pieces(c, m, j, s), ui.Font{Family: tk.sans}, ui.Start)
 						case parser.List:
 							st.list(c, m, j, child, depth+1)
 						default:
@@ -2663,14 +2758,15 @@ func (st *State) scrollPendingAnchor(m *doc.Model) {
 	}
 }
 
-// layoutKey is a layout cache's key: the block, the width and the font
-// size the text was shaped at. The size is in the key because a heading
-// reshapes at its own size, not the body's, and rows move between them
-// as the document edits.
+// layoutKey is a layout cache's key: the leaf, the width, the font size
+// and the alignment the text was shaped at. The size is in the key because
+// a heading reshapes at its own size, not the body's, and rows move between
+// them as the document edits.
 type layoutKey struct {
 	block int
 	width float32
 	size  float32
+	align ui.Align
 }
 
 // textLayout is a shaped block of text with the key it was shaped at.
@@ -2688,11 +2784,11 @@ func runText(m *doc.Model, block int) string {
 	return m.Plain(block)
 }
 
-// layout shapes a block at a row's width and font size, caching by block,
-// width and size. A block the frame drew as rich text keeps the spans and
-// font it drew with: shaping plain text would move every rune after an
-// inline code chip, whose mono glyphs and padding the drawn layout includes.
-func (st *State) layout(block int, text string, width, size float32) *ui.TextLayout {
+// layout shapes a drawn leaf at its box's width and alignment, caching
+// by leaf, width, size and alignment. The spans the frame drew keep every
+// rune after an inline code chip where the glyphs actually are. A leaf
+// without spans falls back to the run's plain text after a reload.
+func (st *State) layout(block int, text string, width, size float32, align ui.Align) *ui.TextLayout {
 	// The width a row can reach depends on the window and the reading
 	// column's cap; a font change reshapes at new metrics. The mono font
 	// and the chip's metrics move the runes too, so they ride the key.
@@ -2709,13 +2805,13 @@ func (st *State) layout(block int, text string, width, size float32) *ui.TextLay
 	if st.layouts == nil || st.layoutsKey != layoutsKey {
 		st.layouts, st.layoutsKey = map[layoutKey]*textLayout{}, layoutsKey
 	}
-	key := layoutKey{block: block, width: width, size: size}
+	key := layoutKey{block: block, width: width, size: size, align: align}
 	if entry := st.layouts[key]; entry != nil && entry.width == width {
 		return entry.layout
 	}
 	var layout *ui.TextLayout
 	if hit, ok := st.hitTexts[block]; ok {
-		layout = ui.ShapeRichText(hit.spans, hit.font, width)
+		layout = ui.ShapeRichTextWith(hit.spans, hit.font, ui.TextShape{Width: width, Align: align})
 	} else {
 		layout = ui.ShapeText(text, ui.Font{Size: size}, width)
 	}

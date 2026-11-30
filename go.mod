@@ -3,7 +3,7 @@ module github.com/windedge/peekdown
 go 1.27.3
 
 require (
-	github.com/egoist/mygo v0.9.1
+	github.com/egoist/mygo v0.10.0
 	github.com/srwiley/oksvg v0.0.0-20221011165216-be6e8873101c
 	github.com/srwiley/rasterx v0.0.0-20220730225603-2ab79fcdd4ef
 	github.com/zkrebbekx/go-mermaid v0.1.6

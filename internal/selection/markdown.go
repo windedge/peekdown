@@ -77,7 +77,15 @@ func (s Selection) MarkdownOf(m *doc.Model) string {
 		if from > 0 || to < runeLen(run.Text) {
 			// A code span's backticks sit in the source but not in the
 			// rendered run, so source offsets past it name other words.
-			if hasInlineCode(m.Inlines(run.Leaf)) {
+			// Any leaf in a container's run can carry the chip.
+			code := false
+			for leaf := range m.LeavesOfRun(k) {
+				if hasInlineCode(m.Inlines(leaf)) {
+					code = true
+					break
+				}
+			}
+			if code {
 				if text := m.RunText(run, from, to); text != "" {
 					parts = append(parts, text)
 				}

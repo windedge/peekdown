@@ -40,11 +40,15 @@ func TestInvalidateStaleReleasesCaches(t *testing.T) {
 		t.Fatalf("caches before reload: %d images, %d bitmaps, want 1 and 1",
 			len(st.imageCache), len(st.bitmapCache))
 	}
-	if len(st.linkParaHandles) != 0 || len(st.rowHandles) == 0 {
-		t.Fatalf("handles before reload: %d links, %d rows, want none and some",
+	if len(st.linkParaHandles) == 0 || len(st.rowHandles) == 0 {
+		t.Fatalf("handles before reload: %d leaves, %d rows, want some of each",
 			len(st.linkParaHandles), len(st.rowHandles))
 	}
 	oldRows := len(st.rowHandles)
+	oldLeaves := make(map[leafKey]*ui.Handle, len(st.linkParaHandles))
+	for leaf, h := range st.linkParaHandles {
+		oldLeaves[leaf] = h
+	}
 	if err := m.Set("# Another document\n\nNo pictures here.\n"); err != nil {
 		t.Fatalf("Set: %v", err)
 	}
@@ -53,9 +57,20 @@ func TestInvalidateStaleReleasesCaches(t *testing.T) {
 		t.Fatalf("caches after reload: %d images, %d bitmaps, want 0",
 			len(st.imageCache), len(st.bitmapCache))
 	}
-	if len(st.linkParaHandles) != 0 || len(st.linkSegHandles) != 0 {
-		t.Fatalf("link handles after reload: %d paragraphs, %d slices, want 0",
-			len(st.linkParaHandles), len(st.linkSegHandles))
+	// Leaf handles stay registered in mygo's refs: dropping the map would
+	// add a fresh handle on every reload. Rebinding them by leaf index is
+	// what keeps the count bounded.
+	if len(st.linkParaHandles) > len(oldLeaves) {
+		t.Fatalf("leaf handles after reload: %d, want at most %d",
+			len(st.linkParaHandles), len(oldLeaves))
+	}
+	for key, h := range oldLeaves {
+		if st.linkParaHandles[key] != h {
+			t.Fatalf("leaf %+v: handle %p after reload, want %p", key, st.linkParaHandles[key], h)
+		}
+	}
+	if len(st.linkSegHandles) != 0 {
+		t.Fatalf("link slices after reload: %d, want 0", len(st.linkSegHandles))
 	}
 	if st.rowHandles != nil {
 		t.Fatalf("rowHandles after reload: %d entries, want nil", len(st.rowHandles))

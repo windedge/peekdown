@@ -11,37 +11,37 @@ import (
 
 const handleCacheSrc = "Read [the guide](https://example.com/guide) and [the notes](notes.md) now.\n"
 
-func snapshotLinkHandles(st *State) (map[int]*ui.Handle, map[int][]*ui.Handle) {
-	paras := make(map[int]*ui.Handle, len(st.linkParaHandles))
-	for block, h := range st.linkParaHandles {
-		paras[block] = h
+func snapshotLinkHandles(st *State) (map[leafKey]*ui.Handle, map[leafKey][]*ui.Handle) {
+	paras := make(map[leafKey]*ui.Handle, len(st.linkParaHandles))
+	for key, h := range st.linkParaHandles {
+		paras[key] = h
 	}
-	segs := make(map[int][]*ui.Handle, len(st.linkSegHandles))
-	for block, hs := range st.linkSegHandles {
-		segs[block] = append([]*ui.Handle(nil), hs...)
+	segs := make(map[leafKey][]*ui.Handle, len(st.linkSegHandles))
+	for key, hs := range st.linkSegHandles {
+		segs[key] = append([]*ui.Handle(nil), hs...)
 	}
 	return paras, segs
 }
 
-func assertSameLinkHandles(t *testing.T, st *State, paras map[int]*ui.Handle, segs map[int][]*ui.Handle) {
+func assertSameLinkHandles(t *testing.T, st *State, paras map[leafKey]*ui.Handle, segs map[leafKey][]*ui.Handle) {
 	t.Helper()
 	if len(st.linkParaHandles) != len(paras) || len(st.linkSegHandles) != len(segs) {
 		t.Fatalf("cache sizes %d/%d, want %d/%d",
 			len(st.linkParaHandles), len(st.linkSegHandles), len(paras), len(segs))
 	}
-	for block, h := range paras {
-		if st.linkParaHandles[block] != h {
-			t.Fatalf("block %d: paragraph handle %p, want %p", block, st.linkParaHandles[block], h)
+	for key, h := range paras {
+		if st.linkParaHandles[key] != h {
+			t.Fatalf("leaf %+v: handle %p, want %p", key, st.linkParaHandles[key], h)
 		}
 	}
-	for block, hs := range segs {
-		got := st.linkSegHandles[block]
+	for key, hs := range segs {
+		got := st.linkSegHandles[key]
 		if len(got) != len(hs) {
-			t.Fatalf("block %d: %d link handles, want %d", block, len(got), len(hs))
+			t.Fatalf("leaf %+v: %d link handles, want %d", key, len(got), len(hs))
 		}
 		for i, h := range hs {
 			if got[i] != h {
-				t.Fatalf("block %d link %d: handle %p, want %p", block, i, got[i], h)
+				t.Fatalf("leaf %+v link %d: handle %p, want %p", key, i, got[i], h)
 			}
 		}
 	}
@@ -70,7 +70,7 @@ func TestLinkHandlesReusedAcrossFrames(t *testing.T) {
 	}
 }
 
-func lensOf(segs map[int][]*ui.Handle) []int {
+func lensOf(segs map[leafKey][]*ui.Handle) []int {
 	out := make([]int, 0, len(segs))
 	for _, hs := range segs {
 		out = append(out, len(hs))
@@ -78,7 +78,7 @@ func lensOf(segs map[int][]*ui.Handle) []int {
 	return out
 }
 
-func firstSegHandle(segs map[int][]*ui.Handle) *ui.Handle {
+func firstSegHandle(segs map[leafKey][]*ui.Handle) *ui.Handle {
 	for _, hs := range segs {
 		if len(hs) > 0 {
 			return hs[0]
@@ -87,10 +87,11 @@ func firstSegHandle(segs map[int][]*ui.Handle) *ui.Handle {
 	return nil
 }
 
-// TestLinkHandlesDroppedOnNewDocument checks that a version change drops
-// the block-keyed caches: another tab's block 0 is different text, so its
-// row must bind fresh handles instead of the previous document's.
-func TestLinkHandlesDroppedOnNewDocument(t *testing.T) {
+// TestLinkHandlesReusedOnNewDocument checks that a version change keeps
+// the leaf handles: mygo never removes a registered handle, so rebinding
+// the same one by leaf index bounds the refs slice across reloads. Link
+// slices are per-link and still drop with the old text.
+func TestLinkHandlesReusedOnNewDocument(t *testing.T) {
 	m, tt, st, opened, local := localLinkDoc(t, handleCacheSrc, 420, 300)
 	oldParas, oldSegs := snapshotLinkHandles(st)
 	if err := m.Set("Now read [the second doc](docs/two.md) instead.\n"); err != nil {
@@ -99,9 +100,14 @@ func TestLinkHandlesDroppedOnNewDocument(t *testing.T) {
 	// The press is the real invalidation path: it drops stale caches
 	// before it hits the rows of the new document.
 	st.Handler(m)(ui.InputEvent{Kind: ui.InputPointerDown, Button: 0})
-	if len(st.linkParaHandles) != 0 || len(st.linkSegHandles) != 0 {
-		t.Fatalf("caches after the new document: %d paragraphs, %d link slices, want 0",
-			len(st.linkParaHandles), len(st.linkSegHandles))
+	if len(st.linkParaHandles) != len(oldParas) || len(st.linkSegHandles) != 0 {
+		t.Fatalf("caches after the new document: %d leaves, %d link slices, want %d and 0",
+			len(st.linkParaHandles), len(st.linkSegHandles), len(oldParas))
+	}
+	for key, h := range oldParas {
+		if st.linkParaHandles[key] != h {
+			t.Fatalf("leaf %+v: handle %p after the new document, want %p", key, st.linkParaHandles[key], h)
+		}
 	}
 	if len(st.copyHandles) != 0 {
 		t.Fatalf("copy handles after the new document: %d, want 0", len(st.copyHandles))
@@ -121,8 +127,11 @@ func TestLinkHandlesDroppedOnNewDocument(t *testing.T) {
 	for _, h := range paras {
 		para = h
 	}
-	if para == oldPara || firstSegHandle(segs) == firstSegHandle(oldSegs) {
-		t.Fatal("a new document reused a handle bound to the old one's block")
+	if para != oldPara {
+		t.Fatalf("leaf handle %p was replaced by %p on reload", oldPara, para)
+	}
+	if firstSegHandle(segs) == firstSegHandle(oldSegs) {
+		t.Fatal("a new document reused a link slice bound to the old one's text")
 	}
 	*opened, *local = nil, nil
 	r := firstRect(t, st, "docs/two.md")

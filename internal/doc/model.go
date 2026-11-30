@@ -4,7 +4,9 @@
 package doc
 
 import (
+	"cmp"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -656,6 +658,36 @@ func (m *Model) RunAt(leaf int) (*Run, int) {
 		return nil, 0
 	}
 	return &m.runs[at.run], at.offset
+}
+
+// LeavesOfRun iterates the leaves that contributed to run k, in reading
+// order. A container holds its text in leaves, so a run-wide check has to
+// reach all of them, not just the container block.
+func (m *Model) LeavesOfRun(k int) func(yield func(int) bool) {
+	type leafAt struct {
+		block  int
+		offset int
+	}
+	var leaves []leafAt
+	if k >= 0 && k < len(m.runs) {
+		for block, at := range m.leafRun {
+			if at.run == k {
+				leaves = append(leaves, leafAt{block: block, offset: at.offset})
+			}
+		}
+	}
+	if len(leaves) == 0 && k >= 0 && k < len(m.runs) {
+		// A paragraph or heading owns its run without a leafRun entry.
+		return func(yield func(int) bool) { yield(m.runs[k].Leaf) }
+	}
+	slices.SortFunc(leaves, func(a, b leafAt) int { return cmp.Compare(a.offset, b.offset) })
+	return func(yield func(int) bool) {
+		for _, at := range leaves {
+			if !yield(at.block) {
+				return
+			}
+		}
+	}
 }
 
 // LeafAt maps a rune offset in block i's run to the leaf that owns it
