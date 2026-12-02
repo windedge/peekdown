@@ -1721,6 +1721,9 @@ func (st *State) pieces(c *ui.Context, m *doc.Model, i int, s style) []piece {
 			spans = append(spans, r.span)
 		}
 		segs := st.overlayRun(c, leaf, base+runs[k].at, spans)
+		if runs[k].dest != "" {
+			tintLinkSpans(c, spans, segs)
+		}
 		tintChipSpans(c, spans, segs)
 		out = append(out, piece{dest: runs[k].dest, spans: spans,
 			segments: localSegments(segs, runs[k].at, runeLen(joinSpans(spans)))})
@@ -1761,8 +1764,12 @@ func stampOf(spans []ui.Span) spanStamp {
 // highlightDraw paints the selection and search rectangles a text layout
 // found for its rune ranges, before the element's glyphs. The text keeps
 // its own spans, so a chip's padding is charged only once and the line
-// cannot shift while the selection crosses it.
+// cannot shift while the selection crosses it. Ranges the link children
+// carry as their own span ground are carved out: on the GPU path the
+// children sit over this element's rectangles, and filling their share
+// again would darken it twice.
 func (st *State) highlightDraw(leaf int, spans []ui.Span, font ui.Font, align ui.Align, segs []segment, dx, dy float32) func(*ui.Painter, ui.Rect) {
+	segs = cutLinkSpans(spans, segs)
 	if len(segs) == 0 {
 		return nil
 	}
@@ -1813,6 +1820,36 @@ func (st *State) highlightDraw(leaf int, spans []ui.Span, font ui.Font, align ui
 			paint(at, s.to)
 		}
 	}
+}
+
+// cutLinkSpans carves the ranges the link children tint out of an
+// overlay: linkText paints the children's share of it as span ground,
+// which sits over whatever the overlay fills under the glyphs.
+func cutLinkSpans(spans []ui.Span, segs []segment) []segment {
+	cover := chipRanges(spans)
+	if len(cover) == 0 {
+		return segs
+	}
+	out := segs[:0]
+	for _, s := range segs {
+		at := s.from
+		for _, c := range cover {
+			if c.to <= at || c.from >= s.to {
+				continue
+			}
+			if c.from > at {
+				out = append(out, segment{at, min(c.from, s.to), s.kind})
+			}
+			at = max(at, c.to)
+		}
+		if at < s.to {
+			out = append(out, segment{at, s.to, s.kind})
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 // linkText builds block i's text as one element: its prose as spans, and
@@ -2098,6 +2135,25 @@ func tintChipSpans(c *ui.Context, spans []ui.Span, segs []segment) {
 	for i := range spans {
 		sp := &spans[i]
 		if sp.Background != (ui.Color{}) {
+			if kind, ok := coveringKind(segs, at, at+runeLen(sp.Text)); ok {
+				_, sp.Background = segment{kind: kind}.color(c.Theme())
+			}
+		}
+		at += runeLen(sp.Text)
+	}
+}
+
+// tintLinkSpans gives a link piece's spans the ground of the overlay
+// covering them: the piece becomes the link's inline child, which the
+// engine composites over the paragraph on the GPU path, so the
+// paragraph's rectangles pass under it unseen; a ground riding the
+// child's own spans paints with the glyphs and shows. Only spans without
+// their own background take it, so the chip keeps tintChipSpans' work.
+func tintLinkSpans(c *ui.Context, spans []ui.Span, segs []segment) {
+	at := 0
+	for i := range spans {
+		sp := &spans[i]
+		if sp.Background == (ui.Color{}) {
 			if kind, ok := coveringKind(segs, at, at+runeLen(sp.Text)); ok {
 				_, sp.Background = segment{kind: kind}.color(c.Theme())
 			}
