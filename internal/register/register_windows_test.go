@@ -52,9 +52,14 @@ func TestRegister(t *testing.T) {
 		path := appProgID(realExt) + `\shell\open\command`
 		before, err := readString(registry.CLASSES_ROOT, path, "")
 		if err != nil {
-			t.Fatalf("read real .%s command: %v", realExt, err)
+			// A machine that never registered Peekdown has no real
+			// command to guard; the check only applies when it exists.
+			continue
 		}
 		realCommands = append(realCommands, realCommand{realExt, path, before})
+	}
+	if len(realCommands) == 0 {
+		t.Log("no real .md/.markdown command keys found; rewrite guard skipped")
 	}
 
 	note, err := register(fakeExe, []string{"." + ext})

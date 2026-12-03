@@ -32,6 +32,26 @@ func mixedCase(path string) string {
 	return strings.ToUpper(path)
 }
 
+// aliasPath spells path differently so identity checks cannot win by
+// comparing characters: relative to cwd, or on Windows the verbatim \\?\
+// prefix, because the runner's temp drive can differ from the repo drive
+// and filepath.Rel refuses to bridge drives.
+func aliasPath(t *testing.T, path string) string {
+	t.Helper()
+	if runtime.GOOS != "windows" {
+		cwd, err := os.Getwd()
+		if err != nil {
+			t.Fatal(err)
+		}
+		rel, err := filepath.Rel(cwd, path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rel
+	}
+	return `\\?\` + path
+}
+
 func TestSameFileFastPathNoStat(t *testing.T) {
 	calls := countStats(t)
 	if runtime.GOOS == "windows" {
@@ -54,21 +74,14 @@ func TestSameFileDifferentSpellingSlowPath(t *testing.T) {
 	if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cwd, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	rel, err := filepath.Rel(cwd, path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if samePathSpelling(filepath.Clean(path), filepath.Clean(rel)) {
-		t.Skipf("relative and absolute spellings match: %q", rel)
+	alias := aliasPath(t, path)
+	if samePathSpelling(filepath.Clean(path), filepath.Clean(alias)) {
+		t.Skipf("alias spelling matches: %q", alias)
 	}
 
 	calls := countStats(t)
-	if !sameFile(path, rel) {
-		t.Fatalf("same file through different spellings must match: %q vs %q", path, rel)
+	if !sameFile(path, alias) {
+		t.Fatalf("same file through different spellings must match: %q vs %q", path, alias)
 	}
 	if *calls < 2 {
 		t.Fatalf("slow path made %d Stat calls, want both files checked", *calls)
@@ -175,22 +188,15 @@ func TestIdentityCacheClearedOnRootChange(t *testing.T) {
 		t.Fatalf("old root's result survived the switch: %v", s.tree.sameFileCache)
 	}
 
-	cwd, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	rel, err := filepath.Rel(cwd, second)
-	if err != nil {
-		t.Fatal(err)
-	}
+	alias := aliasPath(t, second)
 	calls := countStats(t)
-	if !s.cachedSameFile(second, rel) {
-		t.Fatalf("identity lookup after the switch failed: %q vs %q", second, rel)
+	if !s.cachedSameFile(second, alias) {
+		t.Fatalf("identity lookup after the switch failed: %q vs %q", second, alias)
 	}
 	if *calls < 2 {
 		t.Fatalf("lookup after the switch made %d Stat calls, want a fresh stat", *calls)
 	}
-	newKey := [2]string{filepath.Clean(second), filepath.Clean(rel)}
+	newKey := [2]string{filepath.Clean(second), filepath.Clean(alias)}
 	if _, ok := s.tree.sameFileCache[newKey]; !ok {
 		t.Fatalf("cache = %v, want the new root's result", s.tree.sameFileCache)
 	}
@@ -228,24 +234,18 @@ func TestToggleDirDoesNotSave(t *testing.T) {
 func TestTreeRowStatCounts(t *testing.T) {
 	const rows = 20
 	dir := t.TempDir()
-	cwd, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
 	paths := make([]string, rows)
 	want := make([]bool, rows)
+	aliases := make([]string, rows)
 	for i := range paths {
 		path := filepath.Join(dir, fmt.Sprintf("note-%02d.md", i))
 		if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		paths[i] = path
-		rel, err := filepath.Rel(cwd, path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if samePathSpelling(filepath.Clean(path), filepath.Clean(rel)) {
-			t.Skipf("relative and absolute spellings match: %q", rel)
+		aliases[i] = aliasPath(t, path)
+		if samePathSpelling(filepath.Clean(path), filepath.Clean(aliases[i])) {
+			t.Skipf("alias spelling matches: %q", aliases[i])
 		}
 		want[i] = i == 0
 	}
@@ -253,36 +253,24 @@ func TestTreeRowStatCounts(t *testing.T) {
 	s.Tabs = []Tab{{Path: paths[0]}}
 
 	calls := countStats(t)
-	for i, path := range paths {
-		rel, err := filepath.Rel(cwd, path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := sameFile(paths[0], rel); got != want[i] {
+	for i := range paths {
+		if got := sameFile(paths[0], aliases[i]); got != want[i] {
 			t.Fatalf("uncached sameFile(%d) = %v, want %v", i, got, want[i])
 		}
 	}
 	before := *calls
 
 	*calls = 0
-	for i, path := range paths {
-		rel, err := filepath.Rel(cwd, path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := s.cachedSameFile(paths[0], rel); got != want[i] {
+	for i := range paths {
+		if got := s.cachedSameFile(paths[0], aliases[i]); got != want[i] {
 			t.Fatalf("cached sameFile(%d) = %v, want %v", i, got, want[i])
 		}
 	}
 	first := *calls
 
 	*calls = 0
-	for i, path := range paths {
-		rel, err := filepath.Rel(cwd, path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := s.cachedSameFile(paths[0], rel); got != want[i] {
+	for i := range paths {
+		if got := s.cachedSameFile(paths[0], aliases[i]); got != want[i] {
 			t.Fatalf("repeat sameFile(%d) = %v, want %v", i, got, want[i])
 		}
 	}
