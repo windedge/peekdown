@@ -1721,12 +1721,16 @@ func (st *State) pieces(c *ui.Context, m *doc.Model, i int, s style) []piece {
 			spans = append(spans, r.span)
 		}
 		segs := st.overlayRun(c, leaf, base+runs[k].at, spans)
+		// The segments go into the piece before the tints dye the spans: a
+		// tinted span makes chipRanges carve its whole run out of them, and
+		// localSegments would shift them a second time, dropping the
+		// overlays past the first piece.
+		segments := localSegments(segs, runs[k].at, runeLen(joinSpans(spans)))
 		if runs[k].dest != "" {
 			tintLinkSpans(c, spans, segs)
 		}
 		tintChipSpans(c, spans, segs)
-		out = append(out, piece{dest: runs[k].dest, spans: spans,
-			segments: localSegments(segs, runs[k].at, runeLen(joinSpans(spans)))})
+		out = append(out, piece{dest: runs[k].dest, spans: spans, segments: segments})
 		k = j
 	}
 	return out
@@ -1769,6 +1773,9 @@ func stampOf(spans []ui.Span) spanStamp {
 // children sit over this element's rectangles, and filling their share
 // again would darken it twice.
 func (st *State) highlightDraw(leaf int, spans []ui.Span, font ui.Font, align ui.Align, segs []segment, dx, dy float32) func(*ui.Painter, ui.Rect) {
+	// The plain spans carve: the spans the draw receives may already ride
+	// the chip or link tint, and chipRanges reads Background, so feeding
+	// them back would carve every tinted run out of the rectangles.
 	segs = cutLinkSpans(spans, segs)
 	if len(segs) == 0 {
 		return nil
