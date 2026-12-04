@@ -1,11 +1,9 @@
 package view
 
 import (
-	"fmt"
 	"image"
 	"os"
 	"reflect"
-	"sort"
 	"strings"
 	"testing"
 
@@ -21,19 +19,20 @@ const linkSelDoc = "The format is based on [Keep a Changelog](https://keepachang
 
 // linkAfterView selects the whole line and keeps the leaf's text, spans,
 // the box it drew in, the frames before and after the selection, and the
-// overlay segments the paragraph's highlight draw paints.
+// pieces the paragraph's build walked with the selection set.
 type linkAfterView struct {
-	m     *doc.Model
-	st    *State
-	tt    *ui.Tester
-	ctx   *ui.Context
-	leaf  int
-	text  string
-	spans []ui.Span
-	font  ui.Font
-	align ui.Align
-	box   ui.Rect
-	base  *image.RGBA
+	m      *doc.Model
+	st     *State
+	tt     *ui.Tester
+	ctx    *ui.Context
+	leaf   int
+	text   string
+	spans  []ui.Span
+	font   ui.Font
+	align  ui.Align
+	box    ui.Rect
+	base   *image.RGBA
+	pieces []piece
 }
 
 func newLinkAfterView(t *testing.T) *linkAfterView {
@@ -44,6 +43,9 @@ func newLinkAfterView(t *testing.T) *linkAfterView {
 		c.DisableAnimations()
 		v.ctx = c
 		ScrollView(c, v.m, v.st)
+		// The pieces as the paragraph's own build walks them, selection
+		// included: the real path the ground's segments come from.
+		v.pieces = v.st.pieces(c, v.m, v.leaf, style{})
 	}, 900, 300)
 	v.tt.Frame()
 	if len(v.st.hitTexts) != 1 {
@@ -71,13 +73,20 @@ func newLinkAfterView(t *testing.T) *linkAfterView {
 // paintedSegments returns the segments the paragraph's highlight draw
 // paints, at leaf coordinates, and the links' own rune ranges beside
 // them: those the draw carves off, whose ground the inline children tint
-// onto their own spans. The carve reads the backgrounds the tints dyed
-// the hit spans with, so it runs on the same spans the draw receives.
+// onto their own spans. The segments come from the pieces the build
+// recorded, stitched the way linkText stitches them, so a bug in the
+// pieces' own handling of the overlay shows up here.
 func (v *linkAfterView) paintedSegments(t *testing.T) (segs []segment, links []spanRange) {
 	t.Helper()
+	// The selection frame's spans: the tints dyed them, and the carve
+	// reads the dyed ranges off the backgrounds.
 	hit := v.st.hitTexts[v.leaf]
 	v.text, v.spans = hit.text, hit.spans
-	segs = cutLinkSpans(v.spans, v.st.overlaySegments(v.ctx, v.m, v.leaf, v.spans))
+	if len(v.pieces) == 0 {
+		t.Fatal("the build recorded no pieces")
+	}
+	spans, segs := stitchedPieces(v.pieces)
+	segs = cutLinkSpans(spans, segs)
 	for _, p := range v.st.linkParas {
 		if p.block != v.leaf {
 			continue
@@ -92,41 +101,20 @@ func (v *linkAfterView) paintedSegments(t *testing.T) (segs []segment, links []s
 	return segs, links
 }
 
-// runeRuns merges the painted segments and the links' own ranges into
-// disjoint ascending runs, and reports the gaps: a gap is a rune the drag
-// covers with no ground at all.
-func runeRuns(segs []segment, links []spanRange, from, to int) ([]spanRange, []string) {
-	var runs []spanRange
-	for _, s := range segs {
-		a, b := max(s.from, from), min(s.to, to)
-		if a < b {
-			runs = append(runs, spanRange{a, b})
+// stitchedPieces joins a leaf's pieces the way linkText does: the spans
+// in run order, each piece's segments shifted by the piece's place.
+func stitchedPieces(pieces []piece) ([]ui.Span, []segment) {
+	var spans []ui.Span
+	var segs []segment
+	at := 0
+	for _, p := range pieces {
+		spans = append(spans, p.spans...)
+		for _, s := range p.segments {
+			segs = append(segs, segment{at + s.from, at + s.to, s.kind})
 		}
+		at += runeLen(joinSpans(p.spans))
 	}
-	runs = append(runs, links...)
-	sort.Slice(runs, func(i, j int) bool { return runs[i].from < runs[j].from })
-	var merged []spanRange
-	var holes []string
-	at := from
-	for _, r := range runs {
-		if r.to <= at {
-			continue
-		}
-		if r.from > at {
-			holes = append(holes, fmt.Sprintf("runes [%d, %d)", at, r.from))
-		}
-		if len(merged) > 0 && r.from < merged[len(merged)-1].to {
-			last := &merged[len(merged)-1]
-			last.to = max(last.to, r.to)
-		} else {
-			merged = append(merged, r)
-		}
-		at = max(at, r.to)
-	}
-	if at < to {
-		holes = append(holes, fmt.Sprintf("runes [%d, %d)", at, to))
-	}
-	return merged, holes
+	return spans, segs
 }
 
 // coveredBy merges the segments into disjoint ascending runs: the runes
@@ -145,12 +133,38 @@ func coveredBy(segs []segment) []spanRange {
 	return out
 }
 
+// changedShare samples the pixels the selection's rectangles cover and
+// returns the fraction the redraw changed: on this ground a change is
+// the highlight. total is 0 when the rectangles are empty.
+func changedShare(base, after *image.RGBA, box ui.Rect, rects []ui.Rect) (share float64, total int) {
+	n := 0
+	for _, r := range rects {
+		for y := int(box.Y+r.Y) + 2; y < int(box.Y+r.Y+r.H)-2; y++ {
+			for x := int(box.X+r.X) + 1; x < int(box.X+r.X+r.W)-1; x++ {
+				total++
+				i := y*after.Stride + x*4
+				j := y*base.Stride + x*4
+				for c := 0; c < 3; c++ {
+					if absDiff(base.Pix[j+c], after.Pix[i+c]) > 12 {
+						n++
+						break
+					}
+				}
+			}
+		}
+	}
+	if total == 0 {
+		return 0, 0
+	}
+	return float64(n) / float64(total), total
+}
+
 // TestSelectionCoversRunesAroundLinks selects the whole line and asserts
-// the full rune matrix: the paragraph's rectangles paint the prose alone,
-// the links' own runes ride their children's tinted spans, and no rune of
-// the drag goes bare. The old carve dropped the prose after the first
-// link, and every piece's segments after the first were shifted twice, so
-// only the first piece's runes survived.
+// the full rune matrix from the real build path: the paragraph's
+// rectangles paint the prose alone, the links' own runes ride their
+// children's tinted spans, and no rune of the drag goes bare. The old
+// carve dropped the prose after the first link, and the second shift of
+// the overlay emptied every piece past the first.
 func TestSelectionCoversRunesAroundLinks(t *testing.T) {
 	v := newLinkAfterView(t)
 	segs, links := v.paintedSegments(t)
@@ -194,6 +208,40 @@ func TestSelectionCoversRunesAroundLinks(t *testing.T) {
 	}
 }
 
+// TestSelectionGroundPerPieceRun selects the whole line and samples the
+// pixels of every piece's run in the frame the document painted: a run
+// whose segments the build lost shows no ground at all. The double
+// shift left the runs past the first piece at 0.000.
+func TestSelectionGroundPerPieceRun(t *testing.T) {
+	v := newLinkAfterView(t)
+	if len(v.pieces) == 0 {
+		t.Fatal("the build recorded no pieces")
+	}
+	after := v.tt.Image()
+	layout := ui.ShapeRichTextWith(v.spans, v.font, ui.TextShape{Width: v.box.W, Align: v.align})
+	if layout == nil {
+		t.Fatal("no layout")
+	}
+	at := 0
+	for k, p := range v.pieces {
+		n := runeLen(joinSpans(p.spans))
+		from := utf16Units(v.text, at)
+		to := utf16Units(v.text, at+n)
+		at += n
+		rects := layout.SelectionRects(ui.TextInputRange{Start: from, End: to})
+		share, total := changedShare(v.base, after, v.box, rects)
+		if total == 0 {
+			// A bare line break paints no rectangles; nothing to sample.
+			t.Logf("piece %d runes [%d, %d): no rects", k, at-n, at)
+			continue
+		}
+		t.Logf("piece %d runes [%d, %d): ground share %.3f", k, at-n, at, share)
+		if share < 0.3 {
+			t.Fatalf("piece %d runes [%d, %d) shows little selection ground: %.3f", k, at-n, at, share)
+		}
+	}
+}
+
 // TestSelectionHighlightAfterLinkShot writes the selected line for the
 // human eye and samples the prose between the two links for pixels the
 // selection changed; the user's shot showed that prose bare. Skipped
@@ -204,45 +252,32 @@ func TestSelectionHighlightAfterLinkShot(t *testing.T) {
 	}
 	v := newLinkAfterView(t)
 	after := v.tt.Image()
-	writeShot(t, after, "C:/tmp/selection-after-link.png")
-	segs, links := v.paintedSegments(t)
-	runs, holes := runeRuns(segs, links, 0, runeLen(v.text))
-	if len(holes) > 0 {
-		t.Fatalf("the selection ground misses %v", holes)
+	writeShot(t, after, "C:/tmp/selection-full-line.png")
+	segs, _ := v.paintedSegments(t)
+	// The prose between the two links, where the user's shot went bare.
+	const from, to = 39, 69
+	found := false
+	for _, s := range segs {
+		if s.from <= from && s.to >= to {
+			found = true
+		}
 	}
-	if len(runs) == 0 {
-		t.Fatal("no painted prose run")
+	if !found {
+		t.Fatalf("no segment covers runes [%d, %d) in %v", from, to, coveredBy(segs))
 	}
 	layout := ui.ShapeRichTextWith(v.spans, v.font, ui.TextShape{Width: v.box.W, Align: v.align})
 	if layout == nil {
 		t.Fatal("no layout")
 	}
-	// The first painted run: the prose right after the first link, where
-	// the user's shot went bare.
-	from, to := runs[0].from, runs[0].to
-	sample := ui.TextInputRange{Start: utf16Units(v.text, from), End: utf16Units(v.text, to)}
-	rects := layout.SelectionRects(sample)
-	if len(rects) == 0 {
+	rects := layout.SelectionRects(ui.TextInputRange{
+		Start: utf16Units(v.text, from),
+		End:   utf16Units(v.text, to),
+	})
+	share, total := changedShare(v.base, after, v.box, rects)
+	t.Logf("selection ground share after the first link: %.3f of %d px", share, total)
+	if total == 0 {
 		t.Fatalf("no rects for runes [%d, %d)", from, to)
 	}
-	ground, total := 0, 0
-	for _, r := range rects {
-		for y := int(v.box.Y+r.Y) + 2; y < int(v.box.Y+r.Y+r.H)-2; y++ {
-			for x := int(v.box.X+r.X) + 1; x < int(v.box.X+r.X+r.W)-1; x++ {
-				total++
-				i := y*after.Stride + x*4
-				j := y*v.base.Stride + x*4
-				for c := 0; c < 3; c++ {
-					if absDiff(v.base.Pix[j+c], after.Pix[i+c]) > 12 {
-						ground++
-						break
-					}
-				}
-			}
-		}
-	}
-	share := float64(ground) / float64(total)
-	t.Logf("selection ground share after the first link: %.3f", share)
 	if share < 0.3 {
 		t.Fatalf("the prose after the first link shows little selection ground: %.3f", share)
 	}

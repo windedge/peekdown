@@ -1722,10 +1722,10 @@ func (st *State) pieces(c *ui.Context, m *doc.Model, i int, s style) []piece {
 		}
 		segs := st.overlayRun(c, leaf, base+runs[k].at, spans)
 		// The segments go into the piece before the tints dye the spans: a
-		// tinted span makes chipRanges carve its whole run out of them, and
-		// localSegments would shift them a second time, dropping the
-		// overlays past the first piece.
-		segments := localSegments(segs, runs[k].at, runeLen(joinSpans(spans)))
+		// tinted span makes chipRanges carve its whole run out of them.
+		// overlayRun already shifted the cuts into the piece's runes; a
+		// second shift here emptied every piece but the first.
+		segments := segs
 		if runs[k].dest != "" {
 			tintLinkSpans(c, spans, segs)
 		}
@@ -2200,21 +2200,6 @@ func chipRanges(spans []ui.Span) []spanRange {
 	return out
 }
 
-// localSegments shifts a leaf's segments into one piece's runes.
-func localSegments(segs []segment, at, total int) []segment {
-	if len(segs) == 0 {
-		return nil
-	}
-	out := make([]segment, 0, len(segs))
-	for _, s := range segs {
-		from, to := max(s.from-at, 0), min(s.to-at, total)
-		if from < to {
-			out = append(out, segment{from, to, s.kind})
-		}
-	}
-	return out
-}
-
 // cut is a run of a block's text to color.
 type cut struct {
 	from, to int
@@ -2442,7 +2427,7 @@ func (st *State) monoBox(c *ui.Context, i, off int, spans []ui.Span) {
 		spans = append(spans, ui.Span{Text: " "})
 	}
 	tk := st.tokens(c)
-	segs := localSegments(st.overlayRun(c, i, off, spans), off, runeLen(joinSpans(spans)))
+	segs := st.overlayRun(c, i, off, spans)
 	font := ui.Font{Family: tk.monoFamily(), Size: tk.monoSize}
 	el := ui.RichText(c, spans...).Font(tk.monoFamily()).FontSize(tk.monoSize).
 		MinWidth(0).NoWrap().Shrink(0)
@@ -3073,9 +3058,8 @@ func (st *State) htmlNode(c *ui.Context, m *doc.Model, i int, n htmlx.Node, off 
 		for _, seg := range n.Segs {
 			spans = append(spans, st.htmlSeg(c, seg, n.Level))
 		}
-		overlay := st.overlayRun(c, i, off, spans)
-		tintChipSpans(c, spans, overlay)
-		segs := localSegments(overlay, off, runeLen(joinSpans(spans)))
+		segs := st.overlayRun(c, i, off, spans)
+		tintChipSpans(c, spans, segs)
 		el := ui.RichText(c, spans...).AlignSelf(ui.Stretch).MinWidth(0).PaddingY(4)
 		if draw := st.highlightDraw(i, spans, ui.Font{Size: tk.body}, ui.Start, segs, 0, 4); draw != nil {
 			el.Draw(draw)
@@ -3088,7 +3072,7 @@ func (st *State) htmlNode(c *ui.Context, m *doc.Model, i int, n htmlx.Node, off 
 		box := ui.Column(c).Background(tk.panel).Radius(tk.radius).Padding(codeBlockPadding).MinWidth(0)
 		box.Children(func() {
 			spans := []ui.Span{{Text: n.Text}}
-			segs := localSegments(st.overlayRun(c, i, off, spans), off, runeLen(n.Text))
+			segs := st.overlayRun(c, i, off, spans)
 			font := ui.Font{Family: tk.monoFamily(), Size: tk.monoSize}
 			el := ui.RichText(c, spans...).Font(tk.monoFamily()).FontSize(tk.monoSize).MinWidth(0)
 			if draw := st.highlightDraw(i, spans, font, ui.Start, segs, 0, 0); draw != nil {
@@ -3168,7 +3152,7 @@ func (st *State) htmlTable(c *ui.Context, i int, n htmlx.Node, off int) {
 						weight = 600
 					}
 					spans := []ui.Span{{Text: cell, Size: tk.tableSize(), Weight: weight}}
-					segs := localSegments(st.overlayRun(c, i, at, spans), at, runeLen(cell))
+					segs := st.overlayRun(c, i, at, spans)
 					box := ui.Box(c).Grow(1).Padding(6, 10).AlignSelf(ui.Stretch)
 					if k < len(row)-1 {
 						box.BorderWidth(0, 1, 0, 0).BorderColor(tk.border)
